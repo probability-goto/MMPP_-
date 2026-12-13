@@ -518,10 +518,13 @@ def plot_all(checks: List[dict], limits: List[dict]) -> List[str]:
         ax.axhline(lim["base_lim_beta"] / [c for c in checks if c["rho_B"] == lim["rho_B"]][0][
             "quiet_beta_exp2grid"], color=COLOR[lim["rho_B"]], linewidth=1.2, linestyle="--")
     ax.axhline(1, color="0.3", linewidth=0.8, linestyle=":")
-    ax.text(0.02, 0.03, "dashed: approximation limit (common-β minimiser) / quiet-system β*",
-            transform=ax.transAxes, fontsize=8, color="0.3")
+    from matplotlib.lines import Line2D
+    h, lab = ax.get_legend_handles_labels()
+    h.append(Line2D([], [], color="0.3", linestyle="--"))
+    lab.append(r"limit $r_1\to\infty$ (approx.)")
     _finish(ax, r"Base $\beta^*$ / quiet-system $\beta^*$")
     ax.set_yscale("log")
+    ax.legend(h, lab, fontsize=9, loc="lower right")
     fig.tight_layout()
     paths += save_figure(fig, OUT_DIR, "exp5_beta_mechanism_check")
     plt.close(fig)
