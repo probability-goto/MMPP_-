@@ -27,11 +27,13 @@ results/compare_map/ の CSV と summary.csv を読み, マスごとに次を計
 使用例:
     python scripts/compare_map_mechanism.py
     python scripts/compare_map_mechanism.py --plot-only    # 計算せず, CSV から図だけ描き直す
+    python scripts/compare_map_mechanism.py --plot-only --rho-b 0.8 1.12
+        # 描く rho_B を絞る (図は figures/compare_map_mechanism_rho08_112.{pdf,png})
 """
 import argparse
 import csv
 import os
-from typing import Dict, List
+from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
@@ -140,7 +142,9 @@ def analyze() -> List[dict]:
     return out
 
 
-def plot(rows: List[dict], fig_dir: str = cm.FIG_DIR) -> List[str]:
+def plot(rows: List[dict], fig_dir: str = cm.FIG_DIR, rho_bs: Optional[Sequence[float]] = None,
+         stem: str = FIG_STEM) -> List[str]:
+    """rho_bs を省くと cm.RHO_B_LEVELS のすべてを描く."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -148,7 +152,7 @@ def plot(rows: List[dict], fig_dir: str = cm.FIG_DIR) -> List[str]:
 
     color = {0.6: "tab:green", 0.8: "tab:blue", 1.12: "tab:red"}
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.6))
-    for rho_B in cm.RHO_B_LEVELS:
+    for rho_B in (cm.RHO_B_LEVELS if rho_bs is None else rho_bs):
         rr = sorted([r for r in rows if r["rho_B"] == rho_B], key=lambda r: r["r1"])
         xs = [r["r1"] for r in rr]
         c = color[rho_B]
@@ -173,9 +177,10 @@ def plot(rows: List[dict], fig_dir: str = cm.FIG_DIR) -> List[str]:
     for ax in axes:
         ax.axhline(0, color="0.5", linewidth=0.8)
     handles, labs = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labs, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=3, fontsize=13)
+    fig.legend(handles, labs, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=len(handles),
+               fontsize=13)
     fig.tight_layout(rect=(0, 0, 1, 0.88))
-    paths = save_figure(fig, fig_dir, FIG_STEM)
+    paths = save_figure(fig, fig_dir, stem)
     plt.close(fig)
     return paths
 
@@ -211,14 +216,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--plot-only", action="store_true",
                         help="計算せず, mechanism.csv から図だけ描く")
+    parser.add_argument("--rho-b", type=float, nargs="+", choices=cm.RHO_B_LEVELS,
+                        help="図に描く rho_B (省くとすべて). 図の名前は既定で "
+                             "compare_map_mechanism_rho<rho_B の小数点を除いたもの> になる")
+    parser.add_argument("--fig-stem", help="図のファイル名 (拡張子なし)")
     args = parser.parse_args()
+    rho_bs = None if args.rho_b is None else sorted(args.rho_b)
+    stem = args.fig_stem or (FIG_STEM if rho_bs is None else
+                             FIG_STEM + "_rho" + "_".join(f"{x:g}".replace(".", "")
+                                                           for x in rho_bs))
     if args.plot_only:
         rows = [{k: float(v) for k, v in r.items()} for r in read_rows(OUT_CSV)]
-        plot(rows)
+        plot(rows, rho_bs=rho_bs, stem=stem)
         return
     rows = analyze()
     d.write_rows(OUT_CSV, rows, FIELDS)
-    figs = plot(rows)
+    figs = plot(rows, rho_bs=rho_bs, stem=stem)
     print(report(rows, figs))
 
 
