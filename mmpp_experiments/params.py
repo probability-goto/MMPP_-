@@ -1,18 +1,10 @@
 """数値実験で共通のパラメータと, 対称 2 位相 MMPP 到着の構築."""
-from typing import Dict, List, Tuple
+from typing import Tuple
 
 import numpy as np
 
 # 共通のシステム規模 (先行研究 Fig.10 と同じ規模. K は cb*4 = 400 だが計算コストを考えて 200)
 SYSTEM = dict(c=20, K=200, b=5, mu=1.0)
-
-# バースト水準の 3 段階: (名前, delta, sigma)
-BURST_LEVELS: List[Tuple[str, float, float]] = [
-    ("weak", 0.3, 1.0),
-    ("medium", 0.6, 0.1),
-    ("strong", 0.9, 0.01),
-]
-BURST_BY_NAME: Dict[str, Tuple[str, float, float]] = {lv[0]: lv for lv in BURST_LEVELS}
 
 
 def build_mmpp(

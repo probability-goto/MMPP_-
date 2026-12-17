@@ -1,13 +1,22 @@
 """scripts/compare_map.py (比較の地図, alpha=0.005, Base と Predictive) のテスト."""
+import numpy as np
 import pytest
 
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import read_rows
 from scripts import compare_map as cm
-from scripts import experiment_8_map as e8
 
 # quick 設定: Predictive の組を 3 つに減らす (保護あり)
 QUICK_COMBOS = [(0, 10.0), (5, 1.0), (5, 10.0)]
 QUICK_CELL = (0.6, cm.R1_LEVELS[3])
+
+
+def test_beta_grids():
+    b = map_point.coarse_betas(1.0)
+    assert len(b) == 9 and b[0] == pytest.approx(1e-3) and b[-1] == pytest.approx(100)
+    grid = [1.0, 10.0, 100.0]
+    assert map_point.fine_between(grid, 10.0, 5) == pytest.approx(list(np.logspace(0, 2, 5)))
+    assert map_point.fine_between(grid, 1.0, 3) == pytest.approx([1.0, 10 ** 0.5, 10.0])
 
 
 @pytest.fixture(scope="module")
@@ -56,8 +65,8 @@ def test_reused_point_matches_recomputation(kind):
     src = index[cm.pkey(r1, "Predictive", beta, nt, g)]
     assert (src["protect_presetup"] == "True") == (kind == "protect")
     cp = cm.cell_params(0.8, r1)
-    new, _ = e8.compute_predictive("t", cp, "Predictive", "coarse", beta, nt, g, True)
-    for k in e8.METRIC_FIELDS + e8.DIAG_FIELDS:
+    new, _ = map_point.compute_predictive("t", cp, "Predictive", "coarse", beta, nt, g, True)
+    for k in map_point.METRIC_FIELDS + map_point.DIAG_FIELDS:
         a, b = float(src[k]), float(new[k])
         rel = 0.0 if max(abs(a), abs(b)) == 0 else abs(a - b) / max(abs(a), abs(b))
         assert rel <= 1e-10, (k, a, b)

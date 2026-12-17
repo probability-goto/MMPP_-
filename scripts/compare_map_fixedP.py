@@ -16,7 +16,7 @@ ERP 最小点として選んだ. P_ref はマスごとに異なり, Base の β*
     ただし実験 5 の細かい探索は Base の ERP 最小点と P_ref の基準での最良点の周りだけなので,
     固定の P_target の境界の近くには点がない. P は全ての組で beta について単調に増える
     (既存の 891 本の曲線で確認) ので, 各組の可能領域は beta <= beta_b (P(beta_b) = P_target).
-    そこで両モデルに同じ規則で点を追加する (モデルの関数は compare_map / experiment_8_map のものを
+    そこで両モデルに同じ規則で点を追加する (モデルの関数は compare_map / mmpp_experiments.map_point のものを
     そのまま使う. 追加した点は results/compare_map_fixedP/points_rhoB<rho_B>.csv に保存する):
       1. 粗い格子 (compare_map と同じ 9 点. stage=fp_coarse, 既存なら再利用).
       2. 粗い格子 (と拡張した点) の中で P <= P_target の ERP 最小点が beta の範囲の端なら,
@@ -50,6 +50,7 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import append_row, log_line, read_rows
 
 try:
@@ -57,7 +58,6 @@ try:
 except ImportError:
     import scripts.compare_map as cm
 
-e8 = cm.e8
 
 PT_LEVELS = [1e-2, 1e-3]
 PT_LABEL = {1e-2: "1e-2", 1e-3: "1e-3"}
@@ -142,7 +142,7 @@ def line_next(L: List[dict], coarse: List[float], n_fine: int, pt: float) -> Lis
         return [("fp_extend", b) for b in elo if not has_beta(L, b)]
     if abs(math.log(gb["beta"] / grid_b[-1])) < 1e-10 and not all(has_beta(L, b) for b in ehi):
         return [("fp_extend", b) for b in ehi if not has_beta(L, b)]
-    m = [("fp_fine", b) for b in e8._fine_between(grid_b, gb["beta"], n_fine) if not has_beta(L, b)]
+    m = [("fp_fine", b) for b in map_point.fine_between(grid_b, gb["beta"], n_fine) if not has_beta(L, b)]
     if m:
         return m
     best = best_feasible(L, pt)
@@ -247,9 +247,9 @@ def compute_task(task):
     rho_B, r1, series, stage, beta, nt, g = task
     cp = cm.cell_params(rho_B, r1)
     if series == "Base":
-        out, _ = e8.compute_base(cm.row_name(rho_B), cp, stage, beta)
+        out, _ = map_point.compute_base(cm.row_name(rho_B), cp, stage, beta)
     else:
-        out, _ = e8.compute_predictive(cm.row_name(rho_B), cp, series, stage, beta, nt, g, True)
+        out, _ = map_point.compute_predictive(cm.row_name(rho_B), cp, series, stage, beta, nt, g, True)
     out["source"] = NEW_SOURCE
     return rho_B, out
 

@@ -101,8 +101,13 @@ def direct_reference_pred(params, pi):
 # (a) 正値性
 # ---------------------------------------------------------------------------
 
-# 指標を持たない確認用の CSV (生成行列の既約性の確認, scripts/check_irreducibility.py)
-_NON_METRIC_CSVS = {"irreducibility_check.csv"}
+# ブロッキング確率の列を持たない CSV: 生成行列の既約性の確認 (scripts/check_irreducibility.py) と,
+# 実験 5 の改善の仕組みの集計 (scripts/exp5_mechanism_check.py)
+_NON_METRIC_CSVS = {
+    "irreducibility_check.csv", "exp5_leftfig_check.csv", "exp5_mechanism_checks.csv",
+    "exp5_mechanism_checks_stats.csv", "exp5_mechanism_phase.csv",
+    "exp5_mechanism_phase_diff.csv", "exp5_mechanism_qs_grid.csv", "exp5_mechanism_qs_limit.csv",
+}
 
 
 def _result_csvs():
@@ -128,6 +133,15 @@ class TestPositivityOnExperimentGrids:
         # 改善の仕組みの集計 (compare_map/mechanism.csv) は base_P, pred_P 列に持つ
         if "P_block_arrival_stable" in rows[0]:
             cols = ["P_block_arrival_stable"]
+        elif "P_block_time" in rows[0]:
+            # 実験 6 (robustness_misspec.csv) の P_block は到着平均の安定版, P_block_time が時間平均
+            cols = ["P_block"]
+        elif "Pblock_star" in rows[0]:
+            cols = ["Pblock_star", "Pblock_beta0", "Pblock_burst"]
+        elif "base_feasible" in rows[0]:
+            # 固定の上限での比較 (compare_map_fixedP) では, 上限を満たす点がないマスは空欄か nan
+            cols = ["base_P", "pred_P"]
+            rows = [r for r in rows if r["base_feasible"] == r["pred_feasible"] == "True"]
         elif "P_ref" in rows[0]:
             cols = ["P_ref", "pred_P"]
         elif "base_P" in rows[0]:

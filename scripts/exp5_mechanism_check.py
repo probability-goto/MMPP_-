@@ -30,6 +30,7 @@ import numpy as np
 
 from mmpp.generator import setup_servers
 from mmpp_experiments import design as d
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import read_rows
 from mmpp_experiments.plotting import save_figure, set_log_xaxis
 from mmpp_predictive.state_space import build_is_index, busy_count, idle_count, pi_by_level
@@ -416,14 +417,14 @@ def build_phase(table: List[dict]) -> List[dict]:
     for r1 in PHASE_R1:
         t = [x for x in table if x["rho_B"] == 0.8 and _same(x["r1"], r1)][0]
         cp = cm.cell_params(0.8, t["r1"])
-        _, mb = cm.e8.compute_base(0, cp, "mech_check", t["base_beta"])
+        _, mb = map_point.compute_base(0, cp, "mech_check", t["base_beta"])
         pts = [("Base", t["base_beta"], 0, 1.0, mb, t["base_ERP"])]
         if t["pred_is_base"]:
             pts.append(("Pred", t["pred_beta"], 0, 1.0,
-                        cm.e8.compute_base(0, cp, "mech_check", t["pred_beta"])[1],
+                        map_point.compute_base(0, cp, "mech_check", t["pred_beta"])[1],
                         t["pred_ERP"]))
         else:
-            _, mp = cm.e8.compute_predictive(0, cp, "Predictive", "mech_check", t["pred_beta"],
+            _, mp = map_point.compute_predictive(0, cp, "Predictive", "mech_check", t["pred_beta"],
                                              t["pred_n_target"], t["pred_gamma"], True)
             pts.append(("Pred", t["pred_beta"], t["pred_n_target"], t["pred_gamma"], mp,
                         t["pred_ERP"]))

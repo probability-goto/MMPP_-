@@ -1,5 +1,7 @@
 # 頑健性: Predictive のパラメータが最適でないとき (α=0.005)
 
+> 2026-12-17 の整理で, このレポートを作る `scripts/robustness.py` と下に挙げる図を削除した. git のタグ `before-cleanup` にある (`results/README.md`).
+
 results/robustness/robustness_{A,B}.csv から scripts/robustness.py --report で生成. 固定: c=20, K=200, b=5, μ=1, δ=0.6, α=0.005 (scripts/compare_map.py と同じ). 保護は常にあり. 比較の基準 (Base の ERP 最小値, その点の β*, P_ref) は results/compare_map/summary.csv の値. 旧実験 9 (results/experiment_9/) は別に残してある.
 
 ## 点数と検査

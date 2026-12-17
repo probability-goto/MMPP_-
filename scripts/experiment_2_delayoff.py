@@ -28,6 +28,7 @@ from typing import List, Sequence, Tuple
 import numpy as np
 
 from mmpp_experiments import design as d
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import read_rows
 from mmpp_experiments.plotting import save_figure, set_log_xaxis, ylim_from_zero
 
@@ -88,7 +89,7 @@ def search_beta_star(solve, sigma: float) -> List[dict]:
         have = {float(r["beta"]) for r in rows}
         rows.extend(solve(b, stage) for b in pts if b not in have)
 
-    add(cm.e8._fine_between(betas, float(best(rows)["beta"]), cm.N_FINE_BASE), "fine")
+    add(map_point.fine_between(betas, float(best(rows)["beta"]), cm.N_FINE_BASE), "fine")
     bb = float(best(rows)["beta"])
     lo, hi = betas[0], betas[-1]
     if bb <= lo * (1 + 1e-12):
@@ -102,7 +103,7 @@ def search_beta_star(solve, sigma: float) -> List[dict]:
     gbest = best(on_grid)
     if gbest["stage"] == "extend":
         grid = sorted(float(r["beta"]) for r in on_grid)
-        add(cm.e8._fine_between(grid, float(gbest["beta"]), cm.N_FINE_BASE), "fine2")
+        add(map_point.fine_between(grid, float(gbest["beta"]), cm.N_FINE_BASE), "fine2")
     return rows
 
 

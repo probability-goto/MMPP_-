@@ -8,12 +8,12 @@ Base の ERP 最小値と比べる.
 
 固定: c=20, K=200, b=5, mu=1, delta=0.6, alpha=0.005 (1/alpha=200).
 到着は build_mmpp. rho = rho_B / (1 + delta), sigma = alpha / r1.
-マス: rho_B in {0.6, 0.8, 1.12} x r1 in R1_LEVELS (experiment_8_map.py と同じ, 対数 5 点 [0.1, 100]).
+マス: rho_B in {0.6, 0.8, 1.12} x r1 in R1_LEVELS (対数 5 点 [0.1, 100]).
 すべての行で, 改善が立ち上がる位置と最大になる位置を決めるために
 log10 r1 in {0.75, 1, 1.5, 1.75} (R1_FINE) を加える.
 定常分布は GTH.
 
-Base の探索 (experiment_8_map.py と同じ):
+Base の探索:
     1. 粗い探索 (stage=coarse): beta を [sigma/1000, sigma*100] の対数 9 点.
     2. 細かい探索 (stage=fine): 粗い探索の最良の beta の両隣の間を対数 21 点.
     3. 範囲の拡張 (stage=extend, fine2): 最良点が beta の範囲の端なら 1 桁広げて 3 点を追加し,
@@ -34,7 +34,7 @@ Predictive の探索 (保護あり: protect_presetup=protect_delayoff=True):
 整合性の検査 (stage=check): 各マスで粗い格子の中央の beta で, Predictive (n_target=0, gamma=1)
 とベースモデルの全指標が相対誤差 1e-10 以下で一致することを確かめる. 一致しなければ止まる.
 
-既存の点の再利用: rho_B=0.8 の行では results/experiment_8/experiment_8_B_alpha0.005.csv の点のうち,
+既存の点の再利用: rho_B=0.8 の行では, 前の版の比較の地図 results/experiment_8/experiment_8_B_alpha0.005.csv の点のうち,
 パラメータ (r1, beta, n_target, gamma, 保護の有無) が一致する点を再計算せずに使う.
 保護なしの "P2 only" (n_target=0) の点も, n_target=0 では保護の有無で結果が変わらない
 (保護の条件 i+s <= 0 は保護の効く遷移が起こらない状態でしか成り立たない. 3 点で全指標の
@@ -59,27 +59,23 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import append_row, log_line, read_rows
 from mmpp_experiments.evaluate import COMMON_KEYS
-
-try:
-    import experiment_8_map as e8
-except ImportError:
-    import scripts.experiment_8_map as e8
 
 
 # ============================================================
 # パラメータ
 # ============================================================
 
-BASELINE = e8.BASELINE
-DELTA = e8.DELTA
+BASELINE = map_point.BASELINE
+DELTA = map_point.DELTA
 ALPHA = 0.005
 RHO_B_LEVELS = [0.6, 0.8, 1.12]
-R1_LEVELS = e8.R1_LEVELS
+R1_LEVELS = map_point.R1_LEVELS
 R1_FINE = [float(10 ** e) for e in (0.75, 1.0, 1.5, 1.75)]
 R1_ALL = sorted(R1_LEVELS + R1_FINE)
-N_BETA = e8.N_BETA
+N_BETA = map_point.N_BETA
 N_FINE_BASE = 21
 N_FINE_PRED = 7
 N_EXTEND = 3
@@ -122,15 +118,15 @@ def cell_params(rho_B: float, r1: float) -> dict:
 
 
 def coarse_betas(sigma: float) -> List[float]:
-    return e8.coarse_betas(sigma)
+    return map_point.coarse_betas(sigma)
 
 
 # ============================================================
 # CSV
 # ============================================================
 
-METRIC_FIELDS = e8.METRIC_FIELDS
-FIELDNAMES = e8.FIELDNAMES + ["source"]
+METRIC_FIELDS = map_point.METRIC_FIELDS
+FIELDNAMES = map_point.FIELDNAMES + ["source"]
 
 
 def csv_path(rho_B: float, out_dir: str = OUT_DIR) -> str:
@@ -180,7 +176,7 @@ def load_reuse_index(rho_B: float) -> Dict[Tuple, dict]:
 
 def reused_row(src: dict, cp: dict, series: str, stage: str) -> dict:
     """既存の行を新しい CSV の行に直す (指標はそのまま, 名前と保護の列を付け直す)."""
-    out = {k: src.get(k, "") for k in e8.FIELDNAMES}
+    out = {k: src.get(k, "") for k in map_point.FIELDNAMES}
     out.update({"row": row_name(cp["rho_B"]), "series": series, "stage": stage,
                 "model": "base" if series == "Base" else "predictive",
                 "protect_presetup": series != "Base", "protect_delayoff": series != "Base",
@@ -194,9 +190,9 @@ def reused_row(src: dict, cp: dict, series: str, stage: str) -> dict:
 
 def consistency(cp: dict, beta: float) -> Tuple[dict, float]:
     """Predictive (n_target=0, gamma=1, 保護あり) とベースモデルの全指標の最大相対誤差."""
-    out, m_p = e8.compute_predictive(row_name(cp["rho_B"]), cp, "Check", "check", beta, 0, 1.0,
-                                     True)
-    _, m_b = e8.compute_base(row_name(cp["rho_B"]), cp, "check", beta)
+    out, m_p = map_point.compute_predictive(row_name(cp["rho_B"]), cp, "Check", "check", beta,
+                                            0, 1.0, True)
+    _, m_b = map_point.compute_base(row_name(cp["rho_B"]), cp, "check", beta)
     dp, db = m_p.all_metrics(), m_b.all_metrics()
     rel = max(0.0 if max(abs(db[k]), abs(dp[k])) == 0 else
               abs(db[k] - dp[k]) / max(abs(db[k]), abs(dp[k])) for k in COMMON_KEYS)
@@ -242,11 +238,11 @@ def base_p_ref(rows: Sequence[dict]) -> float:
 
 
 def _refine(rows, series, nt, g, betas, n, p_ref, missing) -> List[Tuple]:
-    """1 つの組で, 細かい探索と beta の範囲の拡張の, 次に計算する点 (experiment_8_map と同じ規則)."""
+    """1 つの組で, 細かい探索と beta の範囲の拡張の, 次に計算する点."""
     fixed = _fixed(rows, series, nt, g)
     coarse = [r for r in fixed if r["stage"] == "coarse"]
     cb = best_for_search(coarse, p_ref)
-    fine = [(series, "fine", b, nt, g) for b in e8._fine_between(betas, _f(cb, "beta"), n)]
+    fine = [(series, "fine", b, nt, g) for b in map_point.fine_between(betas, _f(cb, "beta"), n)]
     mf = missing(fine)
     if mf:
         return mf
@@ -271,7 +267,7 @@ def _refine(rows, series, nt, g, betas, n, p_ref, missing) -> List[Tuple]:
     if gbest["stage"] == "extend":
         grid = sorted(_f(r, "beta") for r in on_grid)
         return missing([(series, "fine2", b, nt, g)
-                        for b in e8._fine_between(grid, _f(gbest, "beta"), n)])
+                        for b in map_point.fine_between(grid, _f(gbest, "beta"), n)])
     return []
 
 
@@ -379,12 +375,12 @@ def run_cell(rho_B: float, r1: float, out_dir: str = OUT_DIR,
                         f"(rel={rel:.2e})")
                 stats["computed"] += 1
             elif series == "Base":
-                out, _ = e8.compute_base(row_name(rho_B), cp, stage, beta)
+                out, _ = map_point.compute_base(row_name(rho_B), cp, stage, beta)
                 out["source"] = "computed"
                 stats["computed"] += 1
             else:
-                out, _ = e8.compute_predictive(row_name(rho_B), cp, series, stage, beta, nt, g,
-                                               True)
+                out, _ = map_point.compute_predictive(row_name(rho_B), cp, series, stage, beta, nt,
+                                                      g, True)
                 out["source"] = "computed"
                 stats["computed"] += 1
             append_row(path, FIELDNAMES, out)

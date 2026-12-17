@@ -60,9 +60,12 @@ def check_file(path):
 
 def main():
     target = sys.argv[1] if len(sys.argv) > 1 else "results"
-    # 指標を持たない確認用の CSV (生成行列の既約性の確認, scripts/check_irreducibility.py) は除く
+    # 安定版の列を持たない CSV は除く: 生成行列の既約性の確認 (scripts/check_irreducibility.py) と,
+    # 安定版の値を別の列名で持つ集計 (exp2_phasewise_all, robustness_misspec.
+    # 正値性は tests/test_stable_blocking.py で確かめる)
+    excluded = {"irreducibility_check.csv", "exp2_phasewise_all.csv", "robustness_misspec.csv"}
     files = sorted(p for p in glob.glob(os.path.join(target, "*.csv"))
-                   if os.path.basename(p) != "irreducibility_check.csv")
+                   if os.path.basename(p) not in excluded)
     if not files:
         print(f"{target}/ に CSV がありません。", file=sys.stderr)
         return 1

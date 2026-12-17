@@ -4,13 +4,13 @@
 照合の方法:
     cli      実験 1〜4 を既定の設定で一時ディレクトリに実行し直し, CSV と図が results/, figures/ と
              バイト単位で一致するか (PDF は作成日時を除く).
-    rows     実験 7・8・9, compare_map, robustness, p1_protect の CSV を一時ディレクトリに写して
-             各ファイルから行を抜き取り, 各スクリプトの run() に計算し直させて, 計算し直した行が
-             元の行と全列 (elapsed_s を除く) で一致するか. 抜き取った行以外が計算されたら失敗とする.
-    reports  レポートを作るコマンド (--report など) をその場で実行し直し, results/, figures/,
-             thesis_assets/ に差分が出ないか (PDF は作成日時を除く. 作成日時だけ違う PDF は元に戻す).
+    rows     compare_map (実験 5) の CSV を一時ディレクトリに写して各ファイルから行を抜き取り,
+             スクリプトの run() に計算し直させて, 計算し直した行が元の行と全列 (elapsed_s を除く) で
+             一致するか. 抜き取った行以外が計算されたら失敗とする.
+    reports  レポートを作るコマンド (--report など) をその場で実行し直し, results/, figures/ に
+             差分が出ないか (PDF は作成日時を除く. 作成日時だけ違う PDF は元に戻す).
 
-DES (実験 0 / 0-P, validate_protect_des の照合) は時間がかかるので対象にしない.
+DES (実験 0 / 0-P) は時間がかかるので対象にしない.
 
 使用例:
     python scripts/check_reproduction.py                 # すべて
@@ -32,7 +32,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)  # scripts.<名前> として import するため
 
 IGNORE_COLUMNS = {"elapsed_s"}
-WATCHED_DIRS = ["results", "figures", "thesis_assets"]
+WATCHED_DIRS = ["results", "figures"]
 
 
 # ============================================================
@@ -109,41 +109,11 @@ def check_cli(tmp: str) -> List[str]:
 # rows: 行を抜き取って計算し直す
 # ============================================================
 
-def _rerun_e7(m, d):
-    conds = list(m.CONDITIONS)
-    m.run(conds, d)
-    m.run_extension(conds, d)
-    m.run_refine(conds, d)
-
-
-def _rerun_p1(m, d):
-    # p1_protect は出力先をモジュールの定数で持つので, 一時ディレクトリに差し替える
-    m.OUT_DIR = d
-    m.CSV_PATH = os.path.join(d, "p1_protect.csv")
-    m.V1_CSV_PATH = os.path.join(d, "p1_protect_v1.csv")
-    m.LOG_PATH = os.path.join(d, "progress.log")
-    m.run(m.BLOCKS)
-
-
 # (名前, モジュール, 元のディレクトリ, 抜き取る CSV, 計算し直す関数)
 ROW_TARGETS: List[Tuple[str, str, str, List[str], Callable]] = [
-    ("experiment_7", "scripts.experiment_7_frontier", "results/experiment_7",
-     [f"experiment_7_{p}C{i}.csv" for p in ("", "refine_") for i in range(1, 6)], _rerun_e7),
-    ("experiment_8", "scripts.experiment_8_map", "results/experiment_8",
-     [f"experiment_8_A_rhoB{x}.csv" for x in ("0.6", "0.8", "1.12")] +
-     [f"experiment_8_B_alpha{x}.csv" for x in ("0.005", "0.02", "1", "10")],
-     lambda m, d: m.run(list(dict.fromkeys(m.MAP_A + m.MAP_B)), d)),
-    ("experiment_9", "scripts.experiment_9_sensitivity", "results/experiment_9",
-     ["experiment_9_A.csv", "experiment_9_B.csv"],
-     lambda m, d: [m.run(p, d) for p in ("A", "B")]),
     ("compare_map", "scripts.compare_map", "results/compare_map",
      [f"compare_map_rhoB{x}.csv" for x in ("0.6", "0.8", "1.12")],
      lambda m, d: m.run(m.RHO_B_LEVELS, d)),
-    ("robustness", "scripts.robustness", "results/robustness",
-     ["robustness_A.csv", "robustness_B.csv", "robustness_BG.csv"],
-     lambda m, d: [m.run(p, d) for p in ("A", "B", "BG")]),
-    ("p1_protect", "scripts.experiment_p1_protect", "results/p1_protect",
-     ["p1_protect.csv"], _rerun_p1),
 ]
 
 
@@ -194,17 +164,11 @@ def check_rows(tmp: str, n_rows: int, seed: int, names: List[str]) -> List[str]:
 # reports: レポートをその場で作り直す
 # ============================================================
 
-# 実験 7〜9 (比較の地図と頑健性の前の版) の図は archive/ に移したので, 図を作り直す
-# report (experiment_7_frontier, experiment_8_map, blocking_reassessment, experiment_9_sensitivity) は
-# 照合しない. それらの CSV は rows で照合する.
 REPORT_RUNS = [
-    ["analyze_mechanism.py"],
     ["compare_map.py", "--report"],
     ["compare_map_mechanism.py"],
-    ["robustness.py", "--report"],
-    ["experiment_p1_protect.py", "--summary"],
-    ["validate_protect_des.py", "--summary"],
-    ["make_thesis_numbers.py"],
+    ["compare_map_mechanism.py", "--plot-only", "--rho-b", "0.8", "1.12"],
+    ["robustness_misspec_improve.py", "--overwrite"],
 ]
 
 

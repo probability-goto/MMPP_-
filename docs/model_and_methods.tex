@@ -59,12 +59,12 @@
 \code{mmpp\_sim/}            & ベースモデルの離散事象シミュレーション (DES) \\
 \code{mmpp\_predictive/}     & Predictive モデルの理論解析 \\
 \code{mmpp\_predictive\_sim/}& Predictive モデルの DES \\
-\code{scripts/}              & 数値実験スクリプト (実験 0--6, 比較・検証) \\
+\code{mmpp\_experiments/}    & 数値実験スクリプトの共通部品 \\
+\code{scripts/}              & 数値実験スクリプト (実験 0--6, 検証) \\
 \code{tests/}                & pytest による単体・結合テスト \\
-\code{results/}              & 実験結果 CSV (GTH, 正本) \\
-\code{results\_gth/}          & \code{results/} と同一内容の重複 (検証レポートを含む) \\
-\code{figures/}              & 出力図 (PNG/PDF, 正本) \\
-\code{figures\_gth/}          & 引き算版の式で描いた旧図 (論文には使わない) \\
+\code{results/}              & 実験結果の CSV とレポート (出所は \code{results/README.md}) \\
+\code{figures/}              & 出力図 (PNG/PDF) \\
+\code{archive/}              & 古い版の CSV (論文には使わない) \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -350,8 +350,7 @@ $s=S(i,j)$ を帰納的に保存する。したがって Predictive モデルは
 (DES 側も \code{tests/test\_predictive\_sim\_baseline\_consistency.py})。
 
 なお $n_{\mathrm{target}}=0$ だけでは $\gamma$ が効くため一致しない。
-実験 5 で $n_{\mathrm{target}}=0$ の点を取っているが, そこは
-$\gamma=5.0$ が有効な状態である。
+実験 5 で $n_{\mathrm{target}}=0$, $\gamma>1$ とした点は, Delayoff の加速だけを使う設定である。
 
 \subsection{選択肢: 事前セットアップの保護 (\code{protect\_presetup})}
 \label{sec:protect}
@@ -415,9 +414,7 @@ $n_{\mathrm{target}}\le c$ より \eqref{eq:delta} のクリップは効かず,
 P1 発動直後は $i+s\ge n_{\mathrm{target}}$ である。\code{build\_mmpp} の MMPP では
 $C_1$ が対角なので $F=1$ へは位相遷移 ($C_0[0,1]$) でしか入らず,
 到達可能な $F=1$ の状態はすべて $i+s\ge n_{\mathrm{target}}$ を満たす。
-実験 7・8 で保護の有無を比べるときは
-$(\code{protect\_presetup},\code{protect\_delayoff})\in\{(\text{偽},\text{偽}),(\text{真},\text{真})\}$
-の 2 通りを用いる。
+論文の実験 0, 5, 6 の Predictive は, 両方を真にした設定である。
 
 \paragraph{ベースモデルへの帰着}
 $n_{\mathrm{target}}=0$ のとき \eqref{eq:protect-delayoff} の条件は $i=0$ でしか
@@ -503,11 +500,9 @@ $\pi$ の相対精度 (GTH 法) がそのまま指標に伝わり, $10^{-77}$ �
 $\rho$ に単調な値が得られる。\eqref{eq:parr} を直接計算する旧メソッド
 \code{arrival\_blocking\_probability} はライブラリから削除した。
 CSV の出力列は \code{P\_block\_arrival\_stable} のみで,
-図・改善率・\code{evaluate\_predictive\_comparison.py} の集計もこの列を用いる。
+図と改善率もこの列を用いる。
 既存の CSV には引き算で計算した旧列 \code{P\_block\_arrival} が残っているが,
-これを読むのは桁落ちを示す検証用スクリプト
-(\code{compare\_gth\_vs\_splu\_results.py}, \code{make\_gth\_vs\_splu\_figures.py},
-\code{check\_results\_integrity.py}) だけである。
+これを読むのは桁落ちの件数を報告する \code{check\_results\_integrity.py} だけである。
 \code{validate\_gth\_v6\_base.py} は比較のために \eqref{eq:parr} をスクリプト内で計算する。
 
 \paragraph{電力コストと ERP}
@@ -671,7 +666,7 @@ $\min\pi\ge-\mathrm{tol}$ (既定 $\mathrm{tol}=10^{-8}$) を検査し,
 
 \subsection{検証結果の要旨}
 
-\code{results\_gth/VALIDATION\_REPORT.md} に詳細がある。要点のみ:
+\code{results/gth\_validation/VALIDATION\_REPORT.md} に詳細がある。要点のみ:
 \begin{itemize}
   \item M/M/1/K 解析解および O'Cinneide (1996) \S4 の 20 状態例で
         相対誤差 $0.0$ (ビット一致)。同例を通常の Gauss 消去で解くと
@@ -785,7 +780,7 @@ Predictive 版では $E[S]$ を状態変数 $s$ の時間平均として直接�
 \subsection{バースト MMPP の構成}
 
 全実験の到着過程は\textbf{対称 2 位相 MMPP} である
-(\code{scripts/\_mmpp\_burst.py} の \code{build\_mmpp})。
+(\code{mmpp\_experiments/params.py} の \code{build\_mmpp})。
 トラフィック強度 $\rho$, 振幅 $\delta$, 時定数 $\sigma$ から
 \begin{align}
   \bar\lambda &= \rho\, c\, b\, \mu, \\
@@ -816,30 +811,26 @@ $\mathrm{CV}=\sqrt{E[X^2]-E[X]^2}/E[X]$, $E[X]=1/\bar\lambda$ を計算する。
 
 \subsection{共通パラメータ}
 
+条件はバースト期の負荷 $\rho_B=\rho(1+\delta)$ と, フェーズの平均の長さとセットアップの平均時間の比
+$r_1=\alpha/\sigma$ で決める (\code{mmpp\_experiments/design.py}, 根拠は \code{paper/review\_spec.md})。
+
 \begin{center}
 \begin{tabular}{lll}
 \toprule
 項目 & 値 & 備考 \\
 \midrule
-\code{BASELINE} & $c=20,\ K=200,\ b=5,\ \mu=1.0,\ \alpha=0.1,\ \beta=0.005$
-  & $1/\alpha=10$ s, $1/\beta=200$ s \\
-weak   & $(\delta,\sigma)=(0.3,\ 1.0)$ & \\
-medium & $(\delta,\sigma)=(0.6,\ 0.1)$ & 既定のバースト水準 \\
-strong & $(\delta,\sigma)=(0.9,\ 0.01)$ & \\
-\code{ALPHA\_LEVELS} & $\alpha\in\{0.1,\ 1.0,\ 10.0\}$ & 実験 2,3,5,6 で走査 \\
-Predictive 既定値 & $n_{\mathrm{target}}=10,\ \gamma=5.0$ & \\
-\code{ALPHA\_GAMMA\_MAP} & $0.1\!\mapsto\!1.0,\ 1.0\!\mapsto\!100.0,\ 10.0\!\mapsto\!1000.0$
-  & \code{--alpha-gamma-map} 指定時 \\
+\code{SYSTEM} & $c=20,\ K=200,\ b=5,\ \mu=1.0$ & 実験 4 は $K$ を走査 \\
+$\alpha$ & $0.005$ & 実験 0 は $0.1$, 実験 2 は $\{0.005,\,0.1,\,1\}$ \\
+$\delta$ & $0.6$ & 実験 3-A は走査 \\
+$r_1$ & 短 $0.1$, 中間 $1$, 長 $10^{1.25}\simeq17.8$ & \\
+$\rho_B$ & $0.8,\ 1.12$ & $\rho=0.5,\,0.7$ \\
+$\beta$ (実験 1, 3, 4) & $\beta_{\mathrm{BE}}=0.6\alpha=0.003$ & 損益分岐の値 \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 パラメータ規模は先行研究 (Le-Anh \& Phung-Duc 2025) Fig.~8/Fig.~10 に合わせている。
 $K=200$ は $cb\times4=400$ を計算コストの都合で半分にした値である。
-
-\code{--alpha-gamma-map} を指定した場合, $\alpha$ ごとに異なる $\gamma$ を使う。
-対応は厳密一致を優先し, 無い場合は $\log_{10}\alpha$ 距離最小の
-キーにフォールバックする (\code{resolve\_gamma})。
 
 \subsection{実験 0 / 0-P: 理論とシミュレーションの整合性検証}
 
@@ -848,11 +839,12 @@ $K=200$ は $cb\times4=400$ を計算コストの都合で半分にした値で�
 \toprule
 項目 & 設定 \\
 \midrule
-スクリプト & \code{experiment\_0\_validation.py} / \code{experiment\_0P\_validation.py} \\
-パラメータ & \code{BASELINE}, medium バースト ($\delta=0.6,\sigma=0.1$) \\
+スクリプト & \code{experiment\_0\_validation.py} / \code{experiment\_0P\_validation.py --protect} \\
+パラメータ & $c=20,K=200,b=5,\mu=1,\alpha=0.1,\beta=0.005,\delta=0.6,\sigma=0.1$ \\
 走査 & $\rho\in[0.3,\,0.95]$ を等間隔 10 点 \\
-Predictive & $n_{\mathrm{target}}=10,\ \gamma=5.0$ \\
-DES & $n_{\mathrm{reps}}=20$, warmup $10^5$ events, measurement $10^6$ events, seed $42$ \\
+Predictive & $n_{\mathrm{target}}=10,\ \gamma=5.0$, 保護あり \\
+DES & $n_{\mathrm{reps}}=20$, measurement $4\times10^6$ events, seed $42$ \\
+warmup & ベース $10^6$ events, Predictive $10^5$ events \\
 比較指標 & $P_\blk,\ E[N],\ E[W],\ \lambda_\eff,\ \rho_{\mathrm{server}},\ \mathrm{Cost}$ の 6 つ \\
 合否 & 各 $\rho$ で「理論値が 95\% CI 内」が 6 指標中 5 つ以上を目安 \\
 追加診断 & 保存則と流量バランスの最大誤差 \\
@@ -865,143 +857,54 @@ DES & $n_{\mathrm{reps}}=20$, warmup $10^5$ events, measurement $10^6$ events, s
 という方針である (走査点数が多くシミュレーションでは計算時間が過大になること,
 論文図として理論曲線の滑らかさを優先することが理由)。
 
-検証結果 (GTH 既定下): 実験 0 はベースモデルで全 10 点・全 6 指標が CI 内。
-実験 0-P は低 $\rho$ の 2 点 ($\rho=0.30,0.37$) で $E[W],E[N]$ が
-わずかに CI を外れた (例: 理論 $E[W]=1.2233$ に対し CI $[1.2161,1.2227]$, 差 0.05\%)。
-両ソルバーで理論値が機械精度で同一であることを確認済みのため,
-これは GTH 由来ではなく DES 側のバイアス (ウォームアップ長・測定長) である。
+検証結果 (\code{results/experiment\_0/}): 理論値が 95\% CI に入ったのは,
+60 個の比較 (10 点 $\times$ 6 指標) のうちベースモデルで 56 個, Predictive で 57 個である。
 
-\subsection{実験 1--4 / 1-P--4-P: 制御変数の走査 (理論のみ)}
+\subsection{実験 1--4: ベースモデルの制御変数の走査 (理論のみ)}
 
 4 指標 $P_\blk^{\mathrm{arr}}$ (式 \eqref{eq:parr_stable} で計算,
-CSV 列 \code{P\_block\_arrival\_stable}), $E[W]$,
-$\mathrm{Cost}$, $\mathrm{ERP}$ を $2\times2$ サブプロットで出力する。
-論文の図 (実験 1--4, 比較の地図の仕組みの図, 頑健性の図) は $y$ 軸をすべて線形目盛とし,
-範囲を図ごとに固定する (実験 2 の $P_\blk^{\mathrm{arr}}$ は 4 パネル共通, 実験 4 は短・長フェーズで 4 指標とも共通)。
-対数目盛では縦の距離が倍率を表し, 小さい値どうしの差が大きく見えて差 (量) として読み誤りやすいためである。
-旧実験 (1-P--4-P と比較図 1 vs 1-P, 4 vs 4-P) の図は $P_\blk^{\mathrm{arr}}$ の $y$ 軸が対数スケールのままで,
-下限は設けず, 対数軸の自動余白で上端が 1 を超えないよう上端を 1 に固定している。走査変数が対数格子のもの
-($\beta$: 実験 2/2-P, $\sigma$: 実験 3-B/3-P-B, $\gamma$: 実験 6) は $x$ 軸を対数スケールとする
-(論文の図では目盛のラベルを 1 桁ごとに付ける)。
+CSV 列 \code{P\_block\_arrival\_stable}), $E[W]$, $\mathrm{Cost}$, $\mathrm{ERP}$ を計算する。
+論文の図は $y$ 軸をすべて線形目盛とする。対数目盛では縦の距離が倍率を表し,
+小さい値どうしの差が大きく見えて差 (量) として読み誤りやすいためである。
+走査変数が対数格子のもの ($\beta$, $r_1$) は $x$ 軸を対数目盛とする。
 
 \begin{longtable}{p{0.10\textwidth}p{0.40\textwidth}p{0.42\textwidth}}
 \toprule
 実験 & 走査変数 & 固定条件 \\
 \midrule
 \endhead
-1 / 1-P & $\rho\in[0.1,0.95]$ 等間隔 15 点 $\times$ 3 バースト水準
-  & \code{BASELINE}。1-P は $n_{\mathrm{target}}=10$, $\gamma\in\{5.0,\,1.0\}$ \\
-2 / 2-P & $\beta\in[10^{-2},10^{2}]$ 対数 15 点 $\times$ $\alpha\in\{0.1,1,10\}$
-  & $c=20,K=200,b=5,\mu=1,\rho=0.7$。メイン medium, 補助 strong
-    (\code{--strong-burst})。2-P は $n_{\mathrm{target}}=10$,
-    $\gamma=5.0$ または \code{--alpha-gamma-map} \\
-3-A / 3-P-A & $\delta\in[0,0.95]$ 等間隔 15 点 $\times$ $\alpha$ 3 水準
-  & \code{BASELINE} ($\beta=0.005$ 固定), $\rho=0.7$, $\sigma=0.1$ 固定 \\
-3-B / 3-P-B & $\sigma\in[10^{-3},10^{1}]$ 対数 15 点 $\times$ $\alpha$ 3 水準
-  & 同上, $\delta=0.6$ 固定 \\
-4 / 4-P & $\rho\in[0.1,0.95]$ 15 点 $\times$ $K\in\{100,200,500,1000\}$
-  & $c=20,b=5,\mu=1,\alpha=0.1,\beta=0.005$。3 バースト水準それぞれで実行。
-    4-P は $n_{\mathrm{target}}=10$, $\gamma\in\{5.0,\,1.0\}$ \\
+1 & $\rho\in[0.1,0.95]$ 等間隔 35 点
+  & ポアソン到着と $r_1\in\{0.1,1,17.8\}$, $\beta=\beta_{\mathrm{BE}}$ \\
+2 & $\beta\in[10^{-8},10^{2}]$ 対数 41 点と, ERP を最小にする $\beta$ の周りの細かい点
+  & $\rho_B\in\{0.8,1.12\}$ $\times$ 短・長フェーズ $\times$ $\alpha\in\{0.005,0.1,1\}$ \\
+3-A & $\delta\in[0,0.95]$ 等間隔 20 点 & $r_1\in\{0.1,17.8\}$, $\rho\in\{0.5,0.7\}$, $\alpha=0.005$, $\beta=\beta_{\mathrm{BE}}$ \\
+3-B & $r_1\in[10^{-2},10^{3}]$ 対数 21 点 & $\rho_B\in\{0.8,1.12\}$, $\alpha=0.005$, $\delta=0.6$, $\beta=\beta_{\mathrm{BE}}$ \\
+4 & $\rho\in[0.1,0.95]$ $\times$ $K\in\{100,200,500,1000\}$
+  & 短・長フェーズ, $\beta=\beta_{\mathrm{BE}}$ \\
 \bottomrule
 \end{longtable}
 
-$\delta$ の上限を $0.95$ にしているのは $\delta\to1$ で $\lambda_0\to0$ となり
-数値的な特異に近づくのを避けるためである ($\delta=0$ は Poisson 到着)。
+\subsection{実験 5, 6: ベースモデルと Predictive の比較 (理論のみ)}
 
-\subsection{実験 5, 6: Predictive 固有パラメータの感度 (Predictive のみ)}
-
-\begin{center}
-\begin{tabular}{p{0.08\textwidth}p{0.42\textwidth}p{0.42\textwidth}}
-\toprule
-実験 & 走査変数 & 固定条件 \\
-\midrule
-5 & $n_{\mathrm{target}}\in\{0,1,3,4,6,7,9,10,11,13,14,16,17,19,20\}$ (15 点)
-  & \code{BASELINE}, $\rho=0.7$, $\gamma=5.0$,
-    $\alpha$ 3 水準 $\times$ 3 バースト水準 \\
-6 & $\gamma$: $[1,20]$ の対数 15 点のうち $5.54$ を代表値 $5.0$ に置換
-  & \code{BASELINE}, $\rho=0.7$, $n_{\mathrm{target}}=10$,
-    $\alpha$ 3 水準 $\times$ 3 バースト水準 \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-実験 6 の $\gamma$ 水準は
-$\{1.0,\,1.239,\,1.534,\,1.900,\,2.354,\,2.915,\,3.611,\,4.472,\,5.0,\,6.861,\,
-8.498,\,10.525,\,13.037,\,16.147,\,20.0\}$。
-境界 $\gamma=1$ (加速無効), $\gamma=20$ (拡張走査との接続点),
-代表値 $\gamma=5.0$ を必ず含むように構成している。
-\code{compare\_experiment\_6\_extended.py} は初期走査 ($\gamma\le20$) と
-拡張走査 ($\gamma\in\{20,50,100,500,1000\}$) の CSV を統合して
-$\gamma\in[1,1000]$ の依存性を可視化し, 最適 $\gamma$ の位置を特定する。
-
-\subsection{ベース vs Predictive の比較}
-
-\code{compare\_experiment\_\{1,2,3,4\}\_vs\_\{1P,2P,3P,4P\}.py} が
-両者の CSV を読み込み, 同一指標をベース (実線) と Predictive (破線) で
-重ね描きする。改善率は
+\textbf{実験 5} (\code{compare\_map.py}) は, $\rho_B\in\{0.6,0.8,1.12\}$ と $r_1\in[0.1,100]$ の 9 点の
+各マスで, ベースモデルは $\beta$, Predictive は $(\beta,n_{\mathrm{target}},\gamma)$ を動かして ERP の
+最小値を比べる。Predictive は保護ありとし, ベースモデルの ERP 最小点の $P_\blk^{\mathrm{arr}}$ を超えない
+点だけから選ぶ。改善率は
 \begin{equation}
-  \text{improvement [\%]}=\frac{\text{base}-\text{pred}}{\text{base}}\times100
+  \text{改善率}=\frac{\mathrm{ERP}_{\mathrm{Base}}-\mathrm{ERP}_{\mathrm{Pred}}}{\mathrm{ERP}_{\mathrm{Base}}}
 \end{equation}
-(小さいほど良い指標を前提とした符号) として標準出力に要約される。
+である。探索の手順はスクリプトの docstring にある。改善の仕組みは
+\code{compare\_map\_mechanism.py} と \code{exp5\_mechanism\_check.py} で調べる。
 
-\code{evaluate\_predictive\_comparison.py} は実験 1--4 と 1-P--4-P を
-横断的に突き合わせ, 勝率・平均改善率・条件別詳細・パターン抽出を
-Markdown で出力する (\code{evaluation\_report*.md})。
-ベース実験と Predictive 実験でグリッド密度が異なるため,
-連続変数は\textbf{最近傍マッチング} ($\beta,\sigma$ は $\log$ 距離,
-$\rho,\delta$ は線形距離), 離散変数 ($\alpha$, $K$, バースト名) は
-\textbf{厳密一致}で対応付ける。
-勝敗は相対差 $|\text{base}-\text{pred}|/|\text{base}|<10^{-6}$
-(\code{TIE\_REL\_TOL}) なら\textbf{引き分け}とする。
-Predictive の機構がほとんど働かない点 (弱バースト, $\gamma=1$ など) では
-両者の差が丸め誤差 ($\sim10^{-12}$) しかなく, 引き分けにしないと
-勝敗が数値誤差で決まるためである。改善率の 0 除算回避以外の足切りは設けず,
-$P_\blk^{\mathrm{arr}}$ は「全点」と「ベース値 $\ge10^{-6}$ の点のみ」の
-2 通りの勝敗を併記する。$P_\blk^{\mathrm{arr}}$ の効果量は, 平均改善率が極小値どうしの
-比で支配されるため出力せず, $\log_{10}(P_{\mathrm{pred}}/P_{\mathrm{base}})$ の中央値と
-四分位範囲で要約する (負なら Predictive の方が小さい)。
-さらに勝ち・負け・引き分けの数を $\alpha$ 水準別 ($0.1, 1, 10$) とバースト水準別に分けて出力する
-(実験 1-P/4-P は $\alpha=0.1$ 固定, 3-P はバースト水準を持たないので走査ごとに別の行)。
-\code{\_gmap} と \code{g1.0} を組み合わせた比較 (\code{evaluation\_report\_optimal\_gamma.md}) では
-$\alpha=0.1$ の点がすべて $\gamma=1$ (P2 無効) なので, その行は P1 単独の効果として読める。
+\textbf{実験 6} (\code{robustness\_misspec.py}) は, 実験 5 の 3 つのマスで選んだパラメータを固定したまま,
+実際の $\rho_B$ または $r_1$ だけをずらして両モデルを比べる。ここでは $P_\blk^{\mathrm{arr}}$ の制約を設けない。
 
-\code{ALPHA\_GAMMA\_MAP} ($0.1\!\mapsto\!1,\ 1\!\mapsto\!100,\ 10\!\mapsto\!1000$) の
-決め方はコミット履歴・スクリプト・コメントのいずれにも記録がない。
-実験 6 (初期 + 拡張走査) で ERP を最小にする $\gamma$ は
-$\alpha=0.1$: 1 (weak, medium), 20 (strong);
-$\alpha=1$: 46 (weak), 187 (medium, strong);
-$\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対応するが一致はしない。
+\subsection{出力ファイル}
 
-\subsection{出力ファイルの命名規約}
-
-\begin{itemize}
-  \item ベース: \code{results/experiment\_1.csv},
-        \code{experiment\_2\_\{medium,strong\}.csv},
-        \code{experiment\_3\_\{delta,sigma\}.csv},
-        \code{experiment\_4\_\{weak,medium,strong\}.csv}
-  \item Predictive: \code{experiment\_1P\_nt10\_g5.0.csv} のように
-        \code{nt}$\langle n_{\mathrm{target}}\rangle$\code{\_g}$\langle\gamma\rangle$ を接尾, \code{--alpha-gamma-map}
-        指定時は \code{\_gmap}
-  \item 図は \code{figures/} に PNG (dpi 150) と PDF (dpi 100) の両方。
-        図中に題名は付けず, 設定情報はコンソールに「キャプション用情報」として
-        出力する方針 (論文キャプション側に記載する前提)。
-  \item \code{results/} と \code{results\_gth/} の CSV は\textbf{どちらも GTH 法で計算したもの}で,
-        対応する 30 ファイルは全指標・全行が完全に同一である
-        (\code{results/experiment\_6\_extended/} の 3 ファイルは \code{results/} にのみある)。
-        経緯: \code{results\_gth/} は GTH 既定化直後 (2026-09-25, コミット
-        \code{8f3cb6f}, \code{f9594ff}) に全実験を再計算した結果で, その時点の
-        \code{results/} は splu で計算した旧結果だった。GTH と splu の突き合わせ
-        (\code{compare\_gth\_vs\_splu\_results.py}, \code{VALIDATION\_REPORT.md}) は
-        この時点の両者で行った。その後 2026-09-28 のコミット \code{186a895} で
-        \code{results/} が GTH の結果で上書きされ, \code{results\_gth/} と同一になった。
-        したがって \code{results\_gth/} は現在は\textbf{重複}であり, 数値実験の正本は
-        \code{results/} である (ディレクトリは検証の記録として残している)。
-        現在の両ディレクトリで \code{compare\_gth\_vs\_splu\_results.py} を実行しても
-        差は 0 になる。splu 時代の CSV は \code{git show 186a895\^{}:results/<ファイル名>}
-        で取り出せる。
-  \item \code{figures\_gth/} は到着平均ブロッキング確率を引き算版の式で描いた旧図であり,
-        論文・スライドには \code{figures/} を使う (\code{figures\_gth/README.md})。
-\end{itemize}
+CSV は \code{results/}, 図は \code{figures/} に PNG と PDF の両方を出力する。
+図中に題名は付けず, 設定はコンソールに「キャプション用情報」として出力する。
+どの CSV をどのスクリプトが作ったかは \code{results/README.md} にまとめている。
+論文で扱わない実験 (旧比較など) は CSV だけを残し, スクリプトは git のタグ \code{before-cleanup} にある。
 
 \subsection{補助スクリプト}
 
@@ -1012,12 +915,11 @@ $\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対�
 \midrule
 \code{validate\_gth\_mpmath.py} & mpmath 50 桁の真値との比較 (ベース) \\
 \code{validate\_gth\_mpmath\_predictive.py} & 同 (Predictive, 小規模設定) \\
-\code{validate\_gth\_v6\_base.py} & 実験格子を直接再現して GTH/splu を同一 $Q$ 上で比較 (415 点) \\
-\code{compare\_gth\_vs\_splu\_results.py} & \code{results/} (splu 時代) と \code{results\_gth/} の CSV 突き合わせ (現在は両者同一のため差 0) \\
-\code{benchmark\_gth\_vs\_splu.py} & 計算時間・帯格納メモリの計測 (\code{results\_gth/benchmark.md}) \\
-\code{make\_gth\_vs\_splu\_figures.py} & 精度比較図の生成 \\
+\code{benchmark\_gth\_vs\_splu.py} & 計算時間・帯格納メモリの計測 (\code{results/gth\_validation/benchmark.md}) \\
+\code{check\_irreducibility.py} & 実験で解いた生成行列の既約性の確認 \\
+\code{check\_reproduction.py} & コミット済みの CSV と図を計算し直して照合 \\
 \code{check\_results\_integrity.py} & CSV の \code{P\_block\_arrival\_stable} 列の存在・正値性の検査 \\
-\code{replot\_from\_csv.py} & 既存 CSV から実験 1--6 の図だけを描き直す (定常分布は再計算しない) \\
+\code{replot\_from\_csv.py} & 既存 CSV から実験 1--4 の図だけを描き直す (定常分布は再計算しない) \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1061,8 +963,8 @@ $\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対�
     セットアップと Delayoff の流量の保存, DES との一致 \\
 \code{test\_simulator.py}, \code{test\_predictive\_sim\_simulator.py}
   & イベントメニュー, 状態遷移, 統計収集 \\
-\code{test\_experiment\_*.py} & 各実験スクリプトのパラメータ格子・CSV 列・図生成 \\
-\code{test\_alpha\_gamma\_map.py} & \code{--alpha-gamma-map} のパースとフォールバック \\
+\code{test\_experiment\_*.py}, \code{test\_compare\_map*.py} & 実験 1--5 のスクリプトの格子・CSV・再計算との一致 \\
+\code{test\_irreducibility.py} & 既約性の判定 \\
 \bottomrule
 \end{longtable}
 
@@ -1115,7 +1017,7 @@ $\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対�
       極小領域 ($\lesssim10^{-13}$) も相対精度を保ったまま図示されている。
       (旧 CSV に残る \code{P\_block\_arrival} 列は桁落ちの検証用にのみ参照する。)
 \item \textbf{図の $y$ ラベルは $P_{\blk}$ だが中身は到着平均}である
-      (\code{METRIC\_SPECS} のラベルが $P_{\mathrm{block}}$,
+      (\code{METRIC\_PANELS} のラベルが $P_{\mathrm{block}}$,
       プロットする値は \code{P\_block\_arrival\_stable})。
       時間平均 $P_\blk$ と混同しないよう, 論文側の記述に注意。
 \item \textbf{$E[W]$ は系内滞在時間} (待ち時間 + サービス時間) であり,
@@ -1155,7 +1057,7 @@ $\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対�
       厳密ではないが, 平均 $E[W]$ は厳密 (全単射不変性)。
       滞在時間の\emph{分布}や分位点を論じる場合はこの実装では不適。
 \item \textbf{終了条件はイベント数}であり実時間ではない
-      (warmup $10^5$, measurement $10^6$ イベントが既定)。
+      (既定は measurement $4\times10^6$, warmup はベース $10^6$, Predictive $10^5$ イベント)。
 \item \textbf{信頼区間は独立レプリケーション法} ($n=20$) +
       $t$ 分布近似。点推定は全レプリケーション合算値であり,
       レプリケーション平均ではない (バッチサイズが揃っていれば近いが同一ではない)。
@@ -1170,23 +1072,9 @@ $\alpha=10$: 1000 (全バースト, 走査上端) であり, 桁としては対�
       理論の正当性は実験 0 / 0-P で担保するという構成。
 \item \textbf{$\delta,\sigma$ を変えても $\bar\lambda$ は不変}なので,
       実験 3 はバースト性のみを分離して見ている。
-\item \textbf{実験 5 の $n_{\mathrm{target}}=0$ 点はベースと一致しない}
-      ($\gamma=5.0$ が有効なまま)。ベースとの厳密一致は
+\item \textbf{Predictive がベースと厳密に一致するのは}
       $n_{\mathrm{target}}=0$ かつ $\gamma=1$ のときのみ。
-\item \textbf{ベースと Predictive のグリッド密度が異なる}ため,
-      \code{evaluate\_predictive\_comparison.py} は最近傍マッチングで
-      対応付けている。厳密同一点での比較ではない。
-      (\code{compare\_experiment\_*\_vs\_*P.py} は同一格子の CSV を
-      前提に重ね描きする。)
-\item \textbf{\code{--alpha-gamma-map} の既定対応}
-      ($\alpha=0.1\!\to\!\gamma=1$, $\alpha=1\!\to\!100$, $\alpha=10\!\to\!1000$)
-      は $\gamma$ を $\alpha$ とともに大きくする設定であり,
-      実験 2-P / 3-P の \code{\_gmap} 系 CSV・図はこの設定で生成されている。
-      一律 $\gamma=5.0$ の結果 (\code{\_g5.0}) とは別物。
-\item \textbf{ドキュメントの軽微な不整合}:
-      \code{experiment\_2P\_delayoff.py} の docstring は
-      「$\beta$ 対数走査 40 点」と書いているが, 実装の既定は 15 点
-      (\code{BETA\_N\_POINTS = 15}) であり README も 15 点。
+      実験 5 では各マスの 1 点でこの一致 (相対誤差 $10^{-10}$ 以下) を確かめている。
 \end{enumerate}
 
 % =====================================================================

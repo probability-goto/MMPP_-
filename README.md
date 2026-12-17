@@ -43,12 +43,11 @@ MMPP_-/
 ├── scripts/               # 数値実験のスクリプト
 ├── tests/                 # pytest
 ├── examples/              # 使用例 (basic_example.py)
-├── results/               # 実験の CSV とレポート (results/gth_validation/ は GTH 移行の検証記録)
-├── figures/               # 論文で使う図 (GTH 法 + 安定版の P_block). 使わない図は archive/figures_not_in_thesis/
-├── thesis_assets/         # 論文用の数値マクロ・表・図 (scripts/make_thesis_numbers.py が生成)
+├── results/               # 実験の CSV とレポート. どのスクリプトの結果かは results/README.md
+├── figures/               # 論文で使う図 (GTH 法 + 安定版の P_block)
 ├── paper/                 # 論文の .tex と校正のメモ, 空白の整理 (clean_tex.py)
 ├── docs/                  # モデルと解法の説明 (model_and_methods.tex)
-└── archive/               # 使わないが記録として残すもの (旧比較, GTH 移行時の図・CSV・スクリプト)
+└── archive/               # 古い版の CSV
 ```
 
 ### 解析と DES は独立に実装している
@@ -71,14 +70,14 @@ DES (`mmpp_sim`, `mmpp_predictive_sim`) は解析 (`mmpp`, `mmpp_predictive`) �
 
 | モジュール | 中身 |
 |---|---|
-| `params` | 共通のシステム規模 `SYSTEM` (c=20, K=200, b=5, μ=1), 旧比較のバースト水準 `BURST_LEVELS`, 対称 2 位相 MMPP の構築 `build_mmpp` |
+| `params` | 共通のシステム規模 `SYSTEM` (c=20, K=200, b=5, μ=1), 対称 2 位相 MMPP の構築 `build_mmpp` |
 | `design` | 実験 1〜4 の共通の設計 (α=0.005, δ=0.6, r1 の水準, 損益分岐の β = 0.6α, ρ_B の代表値) と 1 点の計算 `solve_row` |
 | `evaluate` | 1 点を GTH で解く (`solve_base`, `solve_predictive`), 指標を CSV の列名にそろえる |
 | `checks` | 1 点の検査 (保存則, 流量バランス, min π ≥ 0, P_block > 0), DES のウォームアップの診断 |
 | `csvio` | CSV の読み書き (1 点ごとに追記して中断から再開する), 進捗ログ |
-| `frontier` | 2 指標をともに最小化する意味でのフロンティアと支配 |
-| `classify` | Base と比べた判定の区分 (改善 / 同等 / 引き換え / 悪化 など) |
-| `plotting` | 図の軸ラベル |
+| `map_point` | 比較の地図 (実験 5) と実験 6 で共通の 1 点の計算, CSV の列, β の格子 |
+| `irreducibility` | 生成行列の既約性の確認 |
+| `plotting` | 図の軸の書き方と, 4 指標の図 |
 
 ## インストール
 
@@ -115,7 +114,6 @@ while true; do echo "[$(date)] Codespacesのタイムアウトを防止中..."; 
 
 ```bash
 pytest
-pytest -m legacy    # 旧比較 (β 固定, 保護なし) のスクリプトのテスト (通常は実行しない)
 ```
 
 コードを変えたあとは, 計算結果がコミット済みの `results/`, `figures/` と一致するかも確かめる:
@@ -124,8 +122,8 @@ pytest -m legacy    # 旧比較 (β 固定, 保護なし) のスクリプトの�
 python scripts/check_reproduction.py
 ```
 
-実験 1〜4 はコマンドを実行し直して CSV と図をバイト単位で, 実験 7 以降は CSV から抜き取った行を
-計算し直して, レポートは作り直して git の差分で照合する (PDF は作成日時を除く)。
+実験 1〜4 はコマンドを実行し直して CSV と図をバイト単位で, 実験 5 は CSV から抜き取った行を
+計算し直して, 実験 5・6 のレポートと図は作り直して git の差分で照合する (PDF は作成日時を除く)。
 
 ## 数値実験
 
@@ -140,13 +138,12 @@ python scripts/check_reproduction.py
 
 δ ∈ [0, 1) はバーストの**振幅** (δ=0 でポアソン到着), σ はバーストの**時定数**
 (小さいほど 1 回のバーストが長く続く) を表す。定常位相確率は (1/2, 1/2) なので
-δ, σ を変えても平均到着率 λ̄ は変わらない。実験 7 以降では, バースト中の負荷
-ρ_B = ρ(1+δ) と, 位相の長さとセットアップ時間の比 r1 = α/σ でマスを決める。
+δ, σ を変えても平均到着率 λ̄ は変わらない。条件は, バースト中の負荷 ρ_B = ρ(1+δ) と,
+位相の長さとセットアップ時間の比 r1 = α/σ で決める。
 
 実験 1〜4 (`mmpp_experiments/design.py`, 設計の根拠は `paper/review_spec.md`) は α=0.005, δ=0.6 を中心に,
 r1 ∈ {0.1 (短), 1, 17.8 (長)} と ρ_B ∈ {0.8, 1.12} で条件を決める。Delayoff 率は損益分岐の固定値
 β_BE = (C_i/C_s)·α = 0.6α (Idle の電力がセットアップのエネルギーと等しくなる平均待ち時間の逆数)。
-旧比較のバースト水準 (`BURST_LEVELS`): weak (δ=0.3, σ=1), medium (δ=0.6, σ=0.1), strong (δ=0.9, σ=0.01)。
 
 ### スクリプト
 
@@ -154,33 +151,28 @@ r1 ∈ {0.1 (短), 1, 17.8 (長)} と ρ_B ∈ {0.8, 1.12} で条件を決める
 
 | スクリプト | 内容 | 出力 |
 |---|---|---|
-| `experiment_0_validation.py` / `experiment_0P_validation.py` | 解析と DES の照合 (ベース / Predictive. 0-P は `--protect` で保護ありのモデル, 付けないと保護を入れる前のモデル) | `figures/experiment_0*_validation*.*` |
-| `validate_protect_des.py` | 保護ありの Predictive と NoCancel の解析と DES の照合 | `results/protect_des/` |
-| `experiment_1_traffic.py` | ベースモデル: ρ の走査 (ポアソンと r1 ∈ {0.1, 1, 17.8}) | `results/experiment_1.csv`, `figures/experiment_1_traffic.*` |
-| `experiment_2_delayoff.py` | ベースモデル: β の走査 (ρ_B ∈ {0.8, 1.12} × 短・長フェーズ × α ∈ {0.005, 0.1, 1}) と, フェーズ別のポアソン近似 | `results/experiment_2{,_phasewise}.csv`, `figures/experiment_2_*` |
-| `experiment_3_burstiness.py` | ベースモデル: δ または r1 の走査 (`--sweep delta/r1`) | `results/experiment_3_{delta,r1}.csv` |
-| `experiment_4_K_sensitivity.py` | ベースモデル: K ∈ {100, 200, 500, 1000} の感度 (短・長フェーズ) | `results/experiment_4_{short,long}.csv` |
-| `experiment_p1_protect.py` | 保護の有無による P1 の比較 | `results/p1_protect/` |
-| `experiment_7_frontier.py` | 実験 7 (比較の地図の前の版): 5 条件で各方策が β を最適化した公平な比較 (`--report` で図とレポート. 図は論文で使わない) | `results/experiment_7/` (図は `archive/figures_not_in_thesis/`) |
-| `experiment_8_map.py` | 実験 8 (比較の地図の前の版): 位相の情報に価値がある領域の地図 (α=0.1 中心, Base と 3 系列) | `results/experiment_8/` (図は `archive/figures_not_in_thesis/`) |
-| `blocking_reassessment.py` | 実験 7・8 を同じ信頼性 (棄却を含めた基準) で判定し直す | `results/experiment_{7,8}/blocking_reassessment.md` |
-| `analyze_mechanism.py` | 実験 7・8 で Predictive が優位になる仕組みの集計 | `results/experiment_8/mechanism*` |
-| `experiment_9_sensitivity.py` | 実験 9 (頑健性の前の版): Predictive のパラメータが最適でないときの感度 (実験 8 が基準) | `results/experiment_9/` (図は `archive/figures_not_in_thesis/`) |
-| `compare_map.py` | 比較の地図: α=0.005 で Base と Predictive の 2 者を比べる (規則ごとの分解を含む) | `results/compare_map/`, `figures/compare_map_improvement.*` |
-| `compare_map_mechanism.py` | 比較の地図の改善の仕組み (最良点どうしの比較, 1 周期あたりの回数, Base の準静的な近似との差) | `results/compare_map/mechanism.*`, `figures/compare_map_mechanism.*` |
-| `robustness.py` | 頑健性: 比較の地図を基準にした感度 (α=0.005. パート A の図は改善率の上位 1 のマスだけ) | `results/robustness/`, `figures/robustness_*` |
-| `make_thesis_numbers.py` | 論文用の数値マクロ・表・図を CSV から生成 (新しい計算はしない) | `thesis_assets/` |
+| `experiment_0_validation.py` / `experiment_0P_validation.py` | 実験 0: 解析と DES の照合 (ベース / Predictive. 論文は 0P に `--protect` を付けた保護ありのモデル) | `figures/experiment_0*_validation*.*` |
+| `experiment_1_traffic.py` | 実験 1: ρ の走査 (ポアソンと r1 ∈ {0.1, 1, 17.8}) | `results/experiment_1.csv`, `figures/experiment_1_traffic.*` |
+| `experiment_2_delayoff.py` | 実験 2: β の走査 (ρ_B ∈ {0.8, 1.12} × 短・長フェーズ × α ∈ {0.005, 0.1, 1}) と, フェーズ別のポアソン近似 | `results/experiment_2{,_phasewise}.csv`, `figures/experiment_2_*` |
+| `experiment_2_phasewise_all.py` | 実験 2: 各フェーズの系で ERP を最小にする β を実際の系に使ったときの表 | `results/exp2_phasewise_all.*` |
+| `experiment_3_burstiness.py` | 実験 3: δ または r1 の走査 (`--sweep delta/r1`) | `results/experiment_3_{delta,r1}.csv`, `figures/experiment_3_*` |
+| `experiment_4_K_sensitivity.py` | 実験 4: K ∈ {100, 200, 500, 1000} の感度 (短・長フェーズ) と, 棄却の原因別の内訳 | `results/experiment_4_{short,long,split}.csv`, `figures/experiment_4_*` |
+| `compare_map.py` | 実験 5 (比較の地図): α=0.005 で Base と Predictive を比べる (規則ごとの分解を含む) | `results/compare_map/`, `figures/compare_map_improvement.*` |
+| `compare_map_mechanism.py` | 実験 5: 改善の仕組み (最良点どうしの比較, Base の準静的な近似との差). 論文の図は `--plot-only --rho-b 0.8 1.12` | `results/compare_map/mechanism.*`, `figures/compare_map_mechanism*` |
+| `exp5_mechanism_check.py` | 実験 5: 改善の仕組みの検証とフェーズごとの値 | `results/exp5_mechanism_check/` |
+| `robustness_misspec.py` | 実験 6: 実際の ρ_B, r1 が想定とずれたときの計算 (`--stage 1`, `--stage 2`) | `results/robustness_misspec*`, `figures/robustness_misspec_T*` |
+| `robustness_misspec_improve.py` | 実験 6: 論文の図 (改善率と P_block) を CSV から描く | `figures/robustness_misspec_improve_T*` |
+| `compare_map_fixedP.py` | 補足 (論文にない): 実験 5 の比較を固定のブロッキング確率の上限でやり直す | `results/compare_map_fixedP/`, `figures/compare_map_improvement_fixedP_*` |
+| `check_irreducibility.py` | 生成行列の既約性の確認 | `results/irreducibility_check.csv` |
 | `benchmark_gth_vs_splu.py`, `validate_gth_mpmath*.py` | GTH 法の計算時間と精度 (mpmath 50 桁との照合) | `results/gth_validation/` |
-| `replot_from_csv.py` | 実験 1〜4 (と旧比較の実験) の図を CSV から描き直す (計算はしない) | `figures/` |
+| `replot_from_csv.py` | 実験 1〜4 の図を CSV から描き直す (計算はしない) | `figures/` |
 | `check_reproduction.py`, `check_results_integrity.py` | コミット済みの結果との照合, CSV の健全性の検査 | — |
 
 長い実験は 1 点ごとに CSV に追記し, 再実行すると計算済みの点を飛ばして再開する
 (進捗は各出力先の `progress.log`)。
 
-旧比較 (β 固定, 保護なしの旧モデル) のスクリプト (`experiment_{1P,2P,3P,4P}_*.py`, `experiment_5_n_target.py`,
-`experiment_6_gamma.py`, `compare_experiment_*.py`, `evaluate_predictive_comparison.py`) は
-論文では使わないが, 再現できるように残している。図と再生成の手順は
-`archive/old_comparison_beta_fixed_no_protect/README.md` を参照。
+論文で扱わない実験 (旧比較, 実験 5・6 の前の版, 保護の有無の比較など) は CSV だけを残し,
+スクリプトと図は削除した。git のタグ `before-cleanup` にある。一覧と取り出し方は `results/README.md` を参照。
 
 ## 論文の空白の整理 (`paper/clean_tex.py`)
 

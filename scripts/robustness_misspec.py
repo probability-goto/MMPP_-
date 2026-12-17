@@ -11,7 +11,7 @@
     T3: rho_B = 0.6, r1 = 10
 
 共通設定は実験 5 と同じ (compare_map.BASELINE, DELTA, ALPHA). rho = rho_B / (1 + delta),
-sigma = alpha / r1. 1 点の計算は実験 5 と同じ関数 (experiment_8_map.compute_base /
+sigma = alpha / r1. 1 点の計算は実験 5 と同じ関数 (mmpp_experiments.map_point.compute_base /
 compute_predictive, 定常分布は GTH, 提案モデルは保護あり, 到達できる状態への縮約も同じ).
 P_block は実験 5 の基準と同じ到着平均のブロッキング確率 P_block_arrival_stable を使う.
 
@@ -33,11 +33,10 @@ import numpy as np
 
 try:
     import compare_map as cm
-    import experiment_8_map as e8
 except ImportError:
     import scripts.compare_map as cm
-    import scripts.experiment_8_map as e8
 
+from mmpp_experiments import map_point
 from mmpp_experiments.csvio import read_rows
 
 warnings.filterwarnings("ignore", message="Predictive モデルの縮約後の帯幅が大きい")
@@ -129,9 +128,9 @@ def solve_point(rho_B: float, r1: float, model: str, beta: float, nt: int = 0,
     """実験 5 と同じ関数で 1 点を解き, 指標の辞書を返す."""
     cp = cm.cell_params(rho_B, r1)
     if model == "base":
-        out, m = e8.compute_base(cm.row_name(rho_B), cp, "misspec", beta)
+        out, m = map_point.compute_base(cm.row_name(rho_B), cp, "misspec", beta)
     else:
-        out, m = e8.compute_predictive(cm.row_name(rho_B), cp, "Predictive", "misspec", beta,
+        out, m = map_point.compute_predictive(cm.row_name(rho_B), cp, "Predictive", "misspec", beta,
                                        nt, g, True)
     return out
 
@@ -408,8 +407,7 @@ MODEL_COLOR = {"base": "tab:blue", "proposed": "tab:orange"}
 
 
 def plot(rows: List[dict], settings: dict) -> List[str]:
-    """他の実験の Base / Predictive の比較図 (compare_experiment_*_vs_*P.py,
-    plotting.plot_four_metrics) と同じ様式: Base は実線と丸, 提案は破線と四角 (色はモデルごと),
+    """他の実験の図 (plotting.plot_four_metrics) と同じ様式: Base は実線と丸, 提案は破線と四角 (色はモデルごと),
     凡例は図の上, grid(alpha=0.3), 軸ラベル 16, 目盛 10, 保存は save_figure."""
     import matplotlib
     matplotlib.use("Agg")
