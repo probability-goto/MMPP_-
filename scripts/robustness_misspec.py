@@ -21,13 +21,12 @@ P_block は実験 5 の基準と同じ到着平均のブロッキング確率 P_
     --stage 2: 本計算 (verified_settings.json がなければ止まる). CSV, 図, 報告を書く.
 """
 import argparse
-import csv
 import json
 import math
 import os
 import sys
 import warnings
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import numpy as np
 
@@ -37,7 +36,7 @@ except ImportError:
     import scripts.compare_map as cm
 
 from mmpp_experiments import map_point
-from mmpp_experiments.csvio import read_rows
+from mmpp_experiments.csvio import read_rows, write_csv
 
 warnings.filterwarnings("ignore", message="Predictive モデルの縮約後の帯幅が大きい")
 
@@ -78,6 +77,8 @@ TABLE_X_IDX = [0, 5, 10, 15, 20]                            # x = 0.1, 0.316, 1,
 TABLE_Y = [0.75, 1.0, 1.25, 1.4]
 
 METRICS = ["ERP", "E_W", "Cost", "P_block", "lambda_eff", "E_B", "E_S", "E_I"]
+# 段階 1 で verified_settings.json に残す指標 (実験 5 の列名)
+VERIFIED_KEYS = ["ERP", "P_block_arrival_stable", "E_W", "Cost", "lambda_eff", "E_B", "E_S", "E_I"]
 
 
 # ============================================================
@@ -128,10 +129,10 @@ def solve_point(rho_B: float, r1: float, model: str, beta: float, nt: int = 0,
     """実験 5 と同じ関数で 1 点を解き, 指標の辞書を返す."""
     cp = cm.cell_params(rho_B, r1)
     if model == "base":
-        out, m = map_point.compute_base(cm.row_name(rho_B), cp, "misspec", beta)
+        out, _ = map_point.compute_base(cm.row_name(rho_B), cp, "misspec", beta)
     else:
-        out, m = map_point.compute_predictive(cm.row_name(rho_B), cp, "Predictive", "misspec", beta,
-                                       nt, g, True)
+        out, _ = map_point.compute_predictive(cm.row_name(rho_B), cp, "Predictive", "misspec",
+                                              beta, nt, g, True)
     return out
 
 
@@ -140,7 +141,7 @@ def solve_point(rho_B: float, r1: float, model: str, beta: float, nt: int = 0,
 # ============================================================
 
 def load_summary() -> Dict[str, dict]:
-    rows = list(csv.DictReader(open(SUMMARY_CSV, newline="")))
+    rows = read_rows(SUMMARY_CSV)
     out = {}
     for label, (rho_B, lr) in TARGETS.items():
         r1 = r1_of(lr)
@@ -309,12 +310,8 @@ def stage1() -> bool:
 
         verified[label] = dict(rho_B=rho_B, r1=r1, base_beta=bb, pred_beta=pb,
                                pred_n_target=nt, pred_gamma=g,
-                               base=dict((k, base[k]) for k in
-                                         ["ERP", "P_block_arrival_stable", "E_W", "Cost",
-                                          "lambda_eff", "E_B", "E_S", "E_I"]),
-                               pred=dict((k, pred[k]) for k in
-                                         ["ERP", "P_block_arrival_stable", "E_W", "Cost",
-                                          "lambda_eff", "E_B", "E_S", "E_I"]))
+                               base={k: base[k] for k in VERIFIED_KEYS},
+                               pred={k: pred[k] for k in VERIFIED_KEYS})
 
     lines += [""] + recalc_lines + [""] + rank_lines
     head = ["## 判定", ""]
@@ -392,8 +389,6 @@ def isnan(v) -> bool:
 
 
 FACTOR_LABEL = {"r1": "x", "rhoB": "y"}
-AXIS_NAME = {"r1": "r1 のずれ (x = 実際の r1 / 設定を決めた r1)",
-             "rhoB": "ρB のずれ (y = 実際の ρB / 設定を決めた ρB)"}
 
 
 def series(rows, label, axis, model, key):
@@ -402,8 +397,29 @@ def series(rows, label, axis, model, key):
     return [r["factor"] for r in rr], [r[key] for r in rr]
 
 
-# 線の色はモデルごとに決め, 3 枚の図で共通にする
-MODEL_COLOR = {"base": "tab:blue", "proposed": "tab:orange"}
+# 線の書式はモデルごとに決め, 3 枚の図 (と robustness_misspec_improve.py の図) で共通にする
+MODEL_STYLE = {
+    "base": dict(color="tab:blue", linestyle="-", marker="o", markersize=4, label="Base"),
+    "proposed": dict(color="tab:orange", linestyle="--", marker="s", markersize=4,
+                     label="Proposed"),
+}
+XLABEL = {"r1": r"actual $r_1$ / design $r_1$", "rhoB": r"actual $\rho_B$ / design $\rho_B$"}
+
+
+def design_title(s: dict) -> str:
+    """図の題名: 設定を決めた条件と, 両モデルの設定."""
+    return (rf"$\rho_B = {s['rho_B']:g}$, $r_1 = {s['r1']:.4g}$" + "\n" +
+            rf"Base: $\beta^* = {tex_sci(s['base_beta'])}$,   Proposed: "
+            rf"$(\beta^*, n_{{\mathrm{{target}}}}, \gamma) = ({tex_sci(s['pred_beta'])}, "
+            rf"{s['pred_n_target']}, {s['pred_gamma']:g})$")
+
+
+def refuse_existing(stem: str, hint: str = "") -> None:
+    """図 stem.{pdf,png} がすでにあれば止まる."""
+    exist = [p for p in (os.path.join(FIG_DIR, f"{stem}.{e}") for e in ("pdf", "png"))
+             if os.path.exists(p)]
+    if exist:
+        raise FileExistsError(f"既存のファイルは上書きしない{hint}: {exist}")
 
 
 def plot(rows: List[dict], settings: dict) -> List[str]:
@@ -417,36 +433,23 @@ def plot(rows: List[dict], settings: dict) -> List[str]:
     out = []
     for label, s in settings.items():
         stem = FIG_STEM.format(label=label)
-        paths = [os.path.join(FIG_DIR, f"{stem}.{e}") for e in ("pdf", "png")]
-        exist = [p for p in paths if os.path.exists(p)]
-        if exist:
-            raise FileExistsError(f"既存のファイルは上書きしない: {exist}")
-        style = {"base": dict(color=MODEL_COLOR["base"], linestyle="-", marker="o",
-                              markersize=4, label="Base"),
-                 "proposed": dict(color=MODEL_COLOR["proposed"], linestyle="--", marker="s",
-                                  markersize=4, label="Proposed")}
+        refuse_existing(stem)
         fig, axes = plt.subplots(2, 2, figsize=(11, 9))
-        xlabels = {"r1": r"actual $r_1$ / design $r_1$",
-                   "rhoB": r"actual $\rho_B$ / design $\rho_B$"}
         for j, axis in enumerate(["r1", "rhoB"]):
             for i, (key, ylabel) in enumerate([("ERP", "ERP"),
                                                ("P_block", r"$P_{\mathrm{block}}$")]):
                 ax = axes[i, j]
                 for model in ("base", "proposed"):
                     xs, ys = series(rows, label, axis, model, key)
-                    ax.plot(xs, ys, **style[model])
+                    ax.plot(xs, ys, **MODEL_STYLE[model])
                 ax.axvline(1.0, color="0.5", linestyle=":", linewidth=1)
                 if axis == "r1":
                     set_log_xaxis(ax)
-                ax.set_xlabel(xlabels[axis], fontsize=16)
+                ax.set_xlabel(XLABEL[axis], fontsize=16)
                 ax.set_ylabel(ylabel, fontsize=16)
                 ax.tick_params(labelsize=10)
                 ax.grid(alpha=0.3)
-        title = (rf"$\rho_B = {s['rho_B']:g}$, $r_1 = {s['r1']:.4g}$" + "\n" +
-                 rf"Base: $\beta^* = {tex_sci(s['base_beta'])}$,   Proposed: "
-                 rf"$(\beta^*, n_{{\mathrm{{target}}}}, \gamma) = ({tex_sci(s['pred_beta'])}, "
-                 rf"{s['pred_n_target']}, {s['pred_gamma']:g})$")
-        fig.suptitle(title, fontsize=14, y=0.995)
+        fig.suptitle(design_title(s), fontsize=14, y=0.995)
         handles, labels = axes[0, 0].get_legend_handles_labels()
         fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.94), ncol=2,
                    fontsize=13)
@@ -457,11 +460,11 @@ def plot(rows: List[dict], settings: dict) -> List[str]:
     return out
 
 
-def ranges_above(xs, d) -> str:
-    """d > 0 (提案の ERP がベースを上回る) となる x の範囲を連続区間で書く."""
+def ranges_where(xs: Sequence[float], flags: Sequence[bool], fmt, unit: str) -> str:
+    """flags が真になる x の範囲を連続区間で書く. 例: "0.1〜0.3, 1 (5 点)"."""
     segs, cur = [], None
-    for x, v in zip(xs, d):
-        if v > 0:
+    for x, flag in zip(xs, flags):
+        if flag:
             cur = [x, x] if cur is None else [cur[0], x]
         elif cur is not None:
             segs.append(cur)
@@ -470,8 +473,8 @@ def ranges_above(xs, d) -> str:
         segs.append(cur)
     if not segs:
         return "なし"
-    return ", ".join(f"{a:.4g}" if a == b else f"{a:.4g}〜{b:.4g}" for a, b in segs) + \
-        f" ({sum(1 for v in d if v > 0)} 点)"
+    return ", ".join(fmt(a) if a == b else f"{fmt(a)}〜{fmt(b)}" for a, b in segs) + \
+        f" ({unit}{sum(flags)} 点)"
 
 
 def report(rows: List[dict], settings: dict, figs: List[str]) -> str:
@@ -483,9 +486,8 @@ def report(rows: List[dict], settings: dict, figs: List[str]) -> str:
                 r = next(r for r in rows if r["label"] == label and r["axis"] == axis
                          and r["model"] == model and r["factor"] == 1.0)
                 ref = s[key]
-                for k in ["ERP", "E_W", "Cost", "lambda_eff", "E_B", "E_S", "E_I"]:
-                    rep1.append(relerr(r[k], ref[k]))
-                rep1.append(relerr(r["P_block"], ref["P_block_arrival_stable"]))
+                for k in VERIFIED_KEYS:
+                    rep1.append(relerr(r["P_block" if k == "P_block_arrival_stable" else k], ref[k]))
     max1 = max(rep1)
     max_lam = max(r["relerr_lambda_flow"] for r in rows if not isnan(r["relerr_lambda_flow"]))
     max_set = max(r["relerr_setup_flow"] for r in rows
@@ -505,7 +507,7 @@ def report(rows: List[dict], settings: dict, figs: List[str]) -> str:
             xs, eb = series(rows, label, axis, "base", "ERP")
             _, ep = series(rows, label, axis, "proposed", "ERP")
             above.append(f"{label} {FACTOR_LABEL[axis]}: "
-                         f"{ranges_above(xs, [p - b for p, b in zip(ep, eb)])}")
+                         + ranges_where(xs, [p - b > 0 for p, b in zip(ep, eb)], "{:.4g}".format, ""))
             for model, name in (("base", "Base"), ("proposed", "Proposed")):
                 _, pb = series(rows, label, axis, model, "P_block")
                 pr.append(f"{label} {FACTOR_LABEL[axis]} {name}: {g4(min(pb))}〜{g4(max(pb))}")
@@ -518,14 +520,14 @@ def report(rows: List[dict], settings: dict, figs: List[str]) -> str:
     L.append("- 提案モデルの ERP がベースモデルの ERP を上回る範囲: " + "; ".join(above) + ".")
     L.append("- P_block の最小〜最大: " + "; ".join(pr) + ".")
     L.append("- 各パネル (下段) の P_block の最大 ÷ 最小 (両モデル合わせて): " + "; ".join(wide) + ".")
-    L.append(f"- 計算に失敗した点・nan の点・check が ok でない点: "
+    L.append("- 計算に失敗した点・nan の点・check が ok でない点: "
              + ("なし" if not failed else
                 ", ".join(f"{r['label']} {r['axis']} {r['factor']:.4g} {r['model']}"
                           f" ({r['error'] or r['check']})" for r in failed)) + ".")
     L += ["", "## 設定", "",
           "- P_block は実験 5 の基準と同じ到着平均のブロッキング確率 (P_block_arrival_stable). "
           "CSV の P_block_time は時間平均の P(j = K).",
-          f"- x: 0.1〜10 の対数等間隔 21 点. y: 0.75〜1.40 の 0.05 刻み 14 点.",
+          "- x: 0.1〜10 の対数等間隔 21 点. y: 0.75〜1.40 の 0.05 刻み 14 点.",
           "- 設定 (段階 1 で確認した値, 丸めなし):", ""]
     for label, s in settings.items():
         L.append(f"  - {label}: ρB = {s['rho_B']:g}, r1 = {s['r1']!r}; Base β* = {s['base_beta']!r}; "
@@ -554,18 +556,9 @@ def report(rows: List[dict], settings: dict, figs: List[str]) -> str:
     return OUT_MD
 
 
-def write_csv(rows: List[dict]) -> None:
-    with open(OUT_CSV, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r[k] for k in CSV_FIELDS})
-    print(f"書きました: {OUT_CSV}")
-
-
 def read_csv() -> List[dict]:
     out = []
-    for r in csv.DictReader(open(OUT_CSV, newline="")):
+    for r in read_rows(OUT_CSV):
         d = dict(r)
         for k in ["factor", "rho_B", "r1"] + METRICS + ["P_block_time", "E_off",
                                                          "relerr_lambda_flow",
@@ -575,15 +568,22 @@ def read_csv() -> List[dict]:
     return out
 
 
+def load_settings() -> dict:
+    """段階 1 で確認した設定 (verified_settings.json)."""
+    with open(VERIFIED_JSON) as f:
+        return json.load(f)
+
+
 def stage2(plot_only: bool = False) -> None:
     if not os.path.exists(VERIFIED_JSON):
         sys.exit(f"{VERIFIED_JSON} がない. 段階 1 (--stage 1) の確認が完了していない.")
-    settings = json.load(open(VERIFIED_JSON))
+    settings = load_settings()
     if plot_only:
         rows = read_csv()
     else:
         rows = compute_all(settings)
-        write_csv(rows)
+        write_csv(OUT_CSV, CSV_FIELDS, rows)
+        print(f"書きました: {OUT_CSV}")
     figs = plot(rows, settings)
     report(rows, settings, figs)
 

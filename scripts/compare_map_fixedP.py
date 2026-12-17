@@ -41,17 +41,14 @@ ERP 最小点として選んだ. P_ref はマスごとに異なり, Base の β*
     python scripts/compare_map_fixedP.py --report  # 集計のみ
 """
 import argparse
-import csv
 import math
 import os
 import time
 from multiprocessing import Pool
 from typing import Dict, List, Optional, Tuple
 
-import numpy as np
-
 from mmpp_experiments import map_point
-from mmpp_experiments.csvio import append_row, log_line, read_rows
+from mmpp_experiments.csvio import append_row, log_line, read_rows, write_csv
 
 try:
     import compare_map as cm
@@ -353,12 +350,11 @@ def edge_flags(sel: dict, pts: List[dict], coarse: List[float]) -> Dict[str, str
     in_coarse = coarse[0] * (1 - 1e-12) <= sel["beta"] <= coarse[-1] * (1 + 1e-12)
     flags = {"beta_edge": "" if bpos == "内部" else bpos,
              "beta_outside_coarse": "" if in_coarse else "yes"}
-    if sel["series"] == "Predictive" or sel["series"] == "Base":
-        flags["nt_edge"] = "n_target=0" if sel["nt"] == 0 else ("n_target=c" if sel["nt"] == C else "")
-        gmax = max(p["g"] for p in pts if p["series"] == "Predictive" and p["nt"] == sel["nt"]) \
-            if sel["series"] == "Predictive" else cm.GAMMA_LEVELS[-1]
-        flags["gamma_edge"] = "gamma=max" if sel["series"] == "Predictive" and sel["g"] == gmax \
-            and sel["g"] >= cm.GAMMA_LEVELS[-1] else ""
+    flags["nt_edge"] = {0: "n_target=0", C: "n_target=c"}.get(sel["nt"], "")
+    flags["gamma_edge"] = ""
+    if sel["series"] == "Predictive" and sel["g"] >= cm.GAMMA_LEVELS[-1]:
+        gmax = max(p["g"] for p in pts if p["series"] == "Predictive" and p["nt"] == sel["nt"])
+        flags["gamma_edge"] = "gamma=max" if sel["g"] == gmax else ""
     return flags
 
 
@@ -388,7 +384,8 @@ def fixed_rows(out_dir: str = OUT_DIR) -> List[dict]:
     pref = {(r["rho_B"], r["r1"]): r for r in pref_rows()}
     out = []
     for (rho_B, r1), pts in sorted(cells.items()):
-        coarse = cm.coarse_betas(cm.cell_params(rho_B, r1)["sigma"])
+        sigma = cm.cell_params(rho_B, r1)["sigma"]
+        coarse = cm.coarse_betas(sigma)
         base_pts = [p for p in pts if p["series"] == "Base"]
         pred_pts = [p for p in pts if p["series"] in ("Base", "Predictive")]
         in_c = lambda p: coarse[0] * (1 - 1e-12) <= p["beta"] <= coarse[-1] * (1 + 1e-12)
@@ -412,7 +409,7 @@ def fixed_rows(out_dir: str = OUT_DIR) -> List[dict]:
             pe = best_feasible([x for x in pred_pts if x["origin"] == "existing"], pt)
             chosen, _ = pred_refine_plan(pts, coarse, pt)
             row = {
-                "rho_B": rho_B, "r1": r1, "sigma": cm.cell_params(rho_B, r1)["sigma"],
+                "rho_B": rho_B, "r1": r1, "sigma": sigma,
                 "P_target": pt, "category": cat,
                 "base_feasible": b is not None, "pred_feasible": p is not None,
                 "improvement": imp,
@@ -448,13 +445,6 @@ def fixed_rows(out_dir: str = OUT_DIR) -> List[dict]:
     return out
 
 
-def write_csv(path, fields, rows):
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(rows)
-
-
 PREF_FIELDS = ["rho_B", "r1", "sigma", "beta_star", "beta_star_pos", "beta_star_pos_coarse",
                "beta_min_scanned", "beta_max_scanned", "ERP_Base", "P_ref",
                "pred_beta", "pred_n_target", "pred_gamma", "pred_is_base", "ERP_Pred", "pred_P",
@@ -480,81 +470,28 @@ def pref_md(rows: List[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _combo_label(r: dict) -> str:
-    if r["pred_is_base"]:
-        return "Base"
-    return (rf"$n_{{\mathrm{{target}}}}$={r['pred_n_target']}" + "\n" +
-            rf"$\gamma$={r['pred_gamma']:g}")
-
-
 def plot_fixed(rows: List[dict], pt: float, vmax: float, fig_dir: str = FIG_DIR) -> List[str]:
     """compare_map.plot_improvement と同じ形式. 実現不可のマスは赤みの色で 'infeasible'."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.colors import ListedColormap, Normalize
-
-    R, RB = cm.R1_ALL, cm.RHO_B_LEVELS
-    sm = {(r["rho_B"], r["r1"]): r for r in rows if r["P_target"] == pt}
-    cmap = ListedColormap(plt.get_cmap("Blues")(np.linspace(0.15, 1.0, 256)))
-    norm = Normalize(vmin=0, vmax=vmax)
-    gray, infeas, ponly = (0.85, 0.85, 0.85, 1), (0.97, 0.80, 0.78, 1), (1.0, 0.88, 0.6, 1)
-
-    fig = plt.figure(figsize=(12, 5.2))
-    ax = fig.add_axes([0.08, 0.13, 0.9, 0.68])
-    rgba = np.ones((len(RB), len(R), 4))
-    for (rho_B, r1), r in sm.items():
-        i, j = RB.index(rho_B), R.index(r1)
+    cells = {}
+    for r in rows:
+        if r["P_target"] != pt:
+            continue
         if r["category"] == "両方実現不可能":
-            rgba[i, j] = infeas
-        elif r["category"] == "提案のみ実現可能":
-            rgba[i, j] = ponly
-        elif r["verdict"] == "改善":
-            rgba[i, j] = cmap(norm(100 * r["improvement"]))
+            cell = dict(color=(0.97, 0.80, 0.78, 1), texts=[(0, "infeasible", 11, "0.3")])
         else:
-            rgba[i, j] = gray
-    ax.imshow(rgba, aspect="auto", origin="lower")
-    for (rho_B, r1), r in sm.items():
-        i, j = RB.index(rho_B), R.index(r1)
-        if r["category"] == "両方実現不可能":
-            ax.text(j, i, "infeasible", ha="center", va="center", fontsize=11, color="0.3")
-            continue
-        if r["category"] == "提案のみ実現可能":
-            ax.text(j, i + 0.2, "Base infeasible", ha="center", va="center", fontsize=10)
-            ax.text(j, i - 0.17, _combo_label(r), ha="center", va="center", fontsize=10,
-                    linespacing=1.5)
-            continue
-        v = 100 * r["improvement"]
-        if r["verdict"] != "改善":
-            ax.text(j, i, f"{v:.2f}%", ha="center", va="center", fontsize=12, color="0.35")
-            continue
-        color = "white" if norm(v) > 0.6 else "black"
-        ax.text(j, i + 0.2, f"{v:.2f}%", ha="center", va="center", fontsize=13, color=color)
-        ax.text(j, i - 0.17, _combo_label(r), ha="center", va="center", fontsize=10,
-                color=color, linespacing=1.5)
-    ax.set_xticks(np.arange(-0.5, len(R)), minor=True)
-    ax.set_yticks(np.arange(-0.5, len(RB)), minor=True)
-    ax.grid(which="minor", color="white", linewidth=2)
-    ax.tick_params(which="minor", length=0)
-    ax.set_xticks(range(len(R)))
-    ax.set_xticklabels([f"{x:.3g}" for x in R], fontsize=11)
-    ax.set_yticks(range(len(RB)))
-    ax.set_yticklabels([rf"$\rho_B$={v:g}" for v in RB], fontsize=12)
-    ax.set_xlabel(r"$r_1$", fontsize=14)
-    cax = fig.add_axes([0.08, 0.90, 0.35, 0.03])
-    cb = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=norm), cax=cax,
-                      orientation="horizontal")
+            label = cm.combo_label(r["pred_is_base"], r["pred_n_target"], r["pred_gamma"])
+            if r["category"] == "提案のみ実現可能":
+                cell = dict(color=(1.0, 0.88, 0.6, 1),
+                            texts=[(0.2, "Base infeasible", 10, "black"), (-0.17, label, 10, "black")])
+            else:
+                cell = dict(value=100 * r["improvement"],
+                            label=label if r["verdict"] == "改善" else None)
+        cells[(r["rho_B"], r["r1"])] = cell
     e = int(round(math.log10(pt)))
-    cb.set_label(rf"ERP improvement vs Base [%] ($P_{{\mathrm{{block}}}} \leq 10^{{{e}}}$)",
-                 fontsize=10)
-    cax.xaxis.set_label_position("top")
-    os.makedirs(fig_dir, exist_ok=True)
-    png = os.path.join(fig_dir, f"compare_map_improvement_fixedP_{PT_LABEL[pt]}.png")
-    pdf = os.path.splitext(png)[0] + ".pdf"
-    fig.savefig(png, dpi=150, bbox_inches="tight")
-    fig.savefig(pdf, dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    return [pdf, png]
+    return cm.draw_heatmap(
+        cells, vmax,
+        rf"ERP improvement vs Base [%] ($P_{{\mathrm{{block}}}} \leq 10^{{{e}}}$)",
+        f"compare_map_improvement_fixedP_{PT_LABEL[pt]}", fig_dir)
 
 
 def report(out_dir: str = OUT_DIR, fig_dir: str = FIG_DIR) -> None:

@@ -40,6 +40,22 @@ class Metrics:
         self.ss = StateSpace(params)
         if self.pi.shape != (params.N,):
             raise ValueError(f"pi shape {self.pi.shape} != ({params.N},)")
+        self._compute_server_means()
+
+    def _compute_server_means(self) -> None:
+        """E[B], E[I], E[S] を 1 回だけ計算しておく (コストや利用率の計算で何度も使う)."""
+        p = self.params
+        j, i = np.ogrid[:p.K + 1, :p.c + 1]
+        # レベル j, i ごとに位相 F を並べた形. 状態の番号の順 (j-major) になっている
+        pi3 = self.pi.reshape(p.K + 1, p.c + 1, p.D_M)
+
+        def mean(count) -> float:
+            # 状態の番号の順に 1 つずつ足す (sum() は足す順が違い, 末尾の桁が変わる)
+            return float(np.cumsum(count[:, :, None] * pi3)[-1])
+
+        self.E_B = mean(busy_servers(i, j, p.b))
+        self.E_I = mean(idle_servers(i, j, p.b))
+        self.E_S = mean(setup_servers(i, j, p.b, p.c))
 
     # ---------- ブロック確率 ----------
 
@@ -67,33 +83,17 @@ class Metrics:
         j_values = np.arange(p.K + 1)
         return float((j_values * pi_j).sum())
 
-    def _server_type_mean(self, count_fn) -> float:
-        """サーバー数系指標の共通計算.
-
-        count_fn(i, j) がスカラーを返す関数.
-        """
-        p = self.params
-        total = 0.0
-        for (i, j, F) in self.ss.iter_states():
-            total += count_fn(i, j) * self.pi[self.ss.index(i, j, F)]
-        return float(total)
-
     def mean_busy(self) -> float:
         """E[B]: 平均処理中サーバー数."""
-        p = self.params
-        return self._server_type_mean(lambda i, j: busy_servers(i, j, p.b))
+        return self.E_B
 
     def mean_idle(self) -> float:
         """E[I]: 平均アイドル (Delayoff 中) サーバー数."""
-        p = self.params
-        return self._server_type_mean(lambda i, j: idle_servers(i, j, p.b))
+        return self.E_I
 
     def mean_setup(self) -> float:
         """E[S]: 平均セットアップ中サーバー数."""
-        p = self.params
-        return self._server_type_mean(
-            lambda i, j: setup_servers(i, j, p.b, p.c)
-        )
+        return self.E_S
 
     def mean_off(self) -> float:
         """E[Off]: 平均オフサーバー数.

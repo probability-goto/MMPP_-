@@ -13,13 +13,11 @@ rho を振って P_block が極小になる領域まで走査する。
 """
 import sys
 
-import numpy as np
 import mpmath as mp
-from scipy.sparse.csgraph import breadth_first_order
 
 from mmpp_predictive.model import PredictiveModelParameters
 from mmpp_predictive.generator import build_generator
-from mmpp_predictive.solver import solve_stationary
+from mmpp_predictive.solver import reachable_states, solve_stationary
 from mmpp_predictive.metrics import Metrics
 from mmpp_predictive.state_space import level_slice
 from mmpp.gth_solver import bandwidths
@@ -40,12 +38,7 @@ N_TARGET, GAMMA = 3, 5.0
 
 def reduce_Q(Q):
     """到達可能部分空間に縮約した Q と, その元インデックスを返す."""
-    Q = Q.tocsr()
-    adj = Q.copy()
-    adj.setdiag(0)
-    adj.eliminate_zeros()
-    reach = np.sort(breadth_first_order(
-        adj, i_start=0, directed=True, return_predecessors=False))
+    reach = reachable_states(Q)
     return Q[reach][:, reach].tocsr(), reach
 
 

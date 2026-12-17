@@ -36,7 +36,6 @@ R = S かつ S ⊆ B を判定する. あわせて 0 < Q[x, y] < 1e-12 の非対
 """
 import argparse
 import csv
-import glob
 import os
 import re
 import sys
@@ -53,6 +52,7 @@ sys.path.insert(0, ROOT)
 from mmpp import ModelParameters  # noqa: E402
 from mmpp import build_generator as build_base_generator  # noqa: E402
 from mmpp.state_space import StateSpace  # noqa: E402
+from mmpp_experiments.csvio import write_csv  # noqa: E402
 from mmpp_experiments.irreducibility import check_irreducible, offdiag_rates_below  # noqa: E402
 from mmpp_experiments.params import SYSTEM, build_mmpp  # noqa: E402
 from mmpp_predictive import PredictiveModelParameters  # noqa: E402
@@ -390,10 +390,7 @@ def finalize(specs: List[dict], out_csv: str) -> List[dict]:
     by_src = {r["source"]: r for r in _read(out_csv)}
     missing = [s["source"] for s in specs if s["source"] not in by_src]
     rows = [by_src[s["source"]] for s in specs if s["source"] in by_src]
-    with open(out_csv, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDS)
-        w.writeheader()
-        w.writerows(rows)
+    write_csv(out_csv, FIELDS, rows)
     if missing:
         print(f"確認できなかった設定: {len(missing)}")
         for m in missing:

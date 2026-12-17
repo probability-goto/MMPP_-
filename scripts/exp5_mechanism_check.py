@@ -21,19 +21,18 @@ results/experiment_2_phasewise.csv) を読み, 足りない値だけを既存の
 使用例:
     python scripts/exp5_mechanism_check.py
 """
-import csv
 import math
 import os
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
 
-from mmpp.generator import setup_servers
+from mmpp.generator import busy_servers, idle_servers, setup_servers
 from mmpp_experiments import design as d
 from mmpp_experiments import map_point
-from mmpp_experiments.csvio import read_rows
+from mmpp_experiments.csvio import read_rows, write_csv
 from mmpp_experiments.plotting import save_figure, set_log_xaxis
-from mmpp_predictive.state_space import build_is_index, busy_count, idle_count, pi_by_level
+from mmpp_predictive.state_space import enumerate_is_pairs, pi_by_level
 
 try:
     import compare_map as cm
@@ -62,14 +61,6 @@ def _f(r, k) -> float:
 
 def _same(a: float, b: float) -> bool:
     return a == b or abs(a / b - 1) < 1e-9
-
-
-def write_csv(path: str, rows: List[dict], fields: List[str]) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        for r in rows:
-            w.writerow({k: r.get(k, "") for k in fields})
 
 
 # ============================================================
@@ -198,7 +189,7 @@ def quiet_beta_star() -> Dict[float, dict]:
             row = d.solve_row("rhoB0.6_quiet_a0.005", d.rho_of(0.6) * (1 - d.DELTA), 0.0, 1.0,
                               alpha=cm.ALPHA, beta=beta, r1="")
             q.append(dict(row, phase="quiet", rho_B_mmpp=0.6))
-        write_csv(path, q, e2.FIELDS_B)
+        write_csv(path, e2.FIELDS_B, q)
         q = read_rows(path)
     best = min(q, key=lambda r: _f(r, "ERP"))
     bs = sorted(_f(r, "beta") for r in q)
@@ -312,7 +303,7 @@ def qs_grid() -> List[dict]:
                     rows.append(dict(rho_B=rho_B, phase=phase, beta=beta,
                                      **{k: r[k] for k in QS_GRID_FIELDS[3:]}))
             print(f"近似の格子: rho_B={rho_B:g} 完了")
-        write_csv(path, rows, QS_GRID_FIELDS)
+        write_csv(path, QS_GRID_FIELDS, rows)
     return [dict(r, rho_B=_f(r, "rho_B"), beta=_f(r, "beta"),
                  **{k: _f(r, k) for k in QS_GRID_FIELDS[3:-1]}) for r in read_rows(path)]
 
@@ -373,39 +364,29 @@ PHASE_FIELDS = ["rho_B", "r1", "model", "beta", "n_target", "gamma", "F", "phase
 
 def _phase_base(m) -> List[dict]:
     p = m.params
-    D_M = p.D_M
-    pi = np.asarray(m.pi).reshape(p.K + 1, p.c + 1, D_M)  # 添字 [j, i, F] (mmpp.state_space)
-    j = np.arange(p.K + 1)[:, None]
-    i = np.arange(p.c + 1)[None, :]
-    Bc = np.minimum(i, j // p.b)
-    Ic = i - Bc
-    Sc = np.array([[setup_servers(ii, jj, p.b, p.c) for ii in range(p.c + 1)]
-                   for jj in range(p.K + 1)])
-    J = np.broadcast_to(j, Bc.shape)
-    return _phase_moments(pi, J, Bc, Ic, Sc, p)
+    pi = np.asarray(m.pi).reshape(p.K + 1, p.c + 1, p.D_M)  # 添字 [j, i, F] (mmpp.state_space)
+    j, i = np.ogrid[:p.K + 1, :p.c + 1]
+    return _phase_moments(pi, j, i, setup_servers(i, j, p.b, p.c), p)
 
 
 def _phase_pred(m) -> List[dict]:
     p = m.params
-    D_M = p.D_M
-    _, pairs = build_is_index(p.c)
-    pi = pi_by_level(m.pi, p.c, p.K, D_M)  # 添字 [j, iota(i, s), F]
-    Bc = np.array([[busy_count(i, jj, p.b) for (i, s) in pairs] for jj in range(p.K + 1)])
-    Ic = np.array([[idle_count(i, jj, p.b) for (i, s) in pairs] for jj in range(p.K + 1)])
-    Sc = np.array([[s for (i, s) in pairs] for jj in range(p.K + 1)])
-    J = np.broadcast_to(np.arange(p.K + 1)[:, None], Bc.shape)
-    return _phase_moments(pi, J, Bc, Ic, Sc, p)
+    pi = pi_by_level(m.pi, p.c, p.K, p.D_M)  # 添字 [j, iota(i, s), F]
+    i, s = np.array(enumerate_is_pairs(p.c)).T
+    return _phase_moments(pi, np.arange(p.K + 1)[:, None], i, s, p)
 
 
-def _phase_moments(pi, J, Bc, Ic, Sc, p) -> List[dict]:
+def _phase_moments(pi, j, i, s, p) -> List[dict]:
+    """フェーズごとの条件付きの平均. j, i, s は pi の最初の 2 つの添字にブロードキャストできる配列."""
     out = []
+    Bc, Ic = busy_servers(i, j, p.b), idle_servers(i, j, p.b)
     for F in range(p.D_M):
         w = pi[:, :, F]
         PF = float(w.sum())
-        eb, ei, es = (float((X * w).sum()) / PF for X in (Bc, Ic, Sc))
+        eb, ei, es = (float((X * w).sum()) / PF for X in (Bc, Ic, s))
         out.append(dict(
             F=F, phase="quiet" if F == 0 else "burst", P_F=PF,
-            E_N_F=float((J * w).sum()) / PF, E_B_F=eb, E_I_F=ei, E_S_F=es,
+            E_N_F=float((j * w).sum()) / PF, E_B_F=eb, E_I_F=ei, E_S_F=es,
             Cost_F=C_B * eb + C_S * es + C_I * ei,
             lambda_eff_F=float(p.lambdas[F]) * float(w[:-1].sum()) / PF,
         ))
@@ -429,8 +410,7 @@ def build_phase(table: List[dict]) -> List[dict]:
             pts.append(("Pred", t["pred_beta"], t["pred_n_target"], t["pred_gamma"], mp,
                         t["pred_ERP"]))
         for name, beta, nt, g, m, erp_csv in pts:
-            erp = (m.erp_paper() if hasattr(m, "erp_paper") else
-                   m.all_metrics()["ERP_paper"])
+            erp = m.erp_paper()
             moms = _phase_pred(m) if name == "Pred" and not t["pred_is_base"] else _phase_base(m)
             for ph in moms:
                 out.append(dict(rho_B=0.8, r1=t["r1"], model=name, beta=beta, n_target=nt,
@@ -552,7 +532,6 @@ def _md_table(rows, cols):
 
 
 def write_md(table, checks, stats, qb, phase, pdiff, qs_err, figs, limits) -> None:
-    pct = lambda r, k: dict(r, **{k: (100 * r[k] if r[k] != "" else "")})  # noqa: E731
     L = ["# 実験 5 の改善の仕組みの検証", "",
          "scripts/exp5_mechanism_check.py で生成. 値はすべて同じフォルダの CSV と同じ.", "",
          f"- 近似の再計算の確認 (rho_B = 0.8, r1 = 17.8 の qs_base_ERP と qs_pred_ERP の相対誤差の最大): {qs_err:.2e}",
@@ -659,20 +638,20 @@ def write_md(table, checks, stats, qb, phase, pdiff, qs_err, figs, limits) -> No
 def main() -> None:
     os.makedirs(OUT_DIR, exist_ok=True)
     table = build_table()
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_table.csv"), table, TABLE_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_table.csv"), TABLE_FIELDS, table)
     qs_err = check_quasi_static(table)
     qb = quiet_beta_star()
     checks = build_checks(table, qb)
     limits = qs_limits(qs_grid(), qb)
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_qs_limit.csv"), limits, LIMIT_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_qs_limit.csv"), LIMIT_FIELDS, limits)
     add_limit_columns(checks, limits)
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_checks.csv"), checks, CHECK_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_checks.csv"), CHECK_FIELDS, checks)
     stats = build_stats(checks)
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_checks_stats.csv"), stats, STAT_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_checks_stats.csv"), STAT_FIELDS, stats)
     phase = build_phase(table)
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_phase.csv"), phase, PHASE_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_phase.csv"), PHASE_FIELDS, phase)
     pdiff = phase_diffs(phase)
-    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_phase_diff.csv"), pdiff, PHASE_DIFF_FIELDS)
+    write_csv(os.path.join(OUT_DIR, "exp5_mechanism_phase_diff.csv"), PHASE_DIFF_FIELDS, pdiff)
     figs = plot_all(checks, limits)
     write_md(table, checks, stats, qb, phase, pdiff, qs_err, figs, limits)
     print("完了")

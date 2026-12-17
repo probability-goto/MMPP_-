@@ -5,7 +5,6 @@
 (Predictive モデル実装の正しさの証となる最重要テスト).
 """
 import pytest
-import numpy as np
 
 from mmpp.model import ModelParameters
 from mmpp.generator import build_generator as build_base_generator

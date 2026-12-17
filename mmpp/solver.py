@@ -2,9 +2,10 @@
 
 πQ = 0 かつ sum(π) = 1 を満たす確率ベクトル π を求める.
 
-主要手法:
-    - 疎行列 LU 分解 (推奨): scipy.sparse.linalg.spsolve
-    - 密行列 LU 分解 (検証用): numpy.linalg.solve
+手法:
+    - GTH 法 (既定): mmpp.gth_solver
+    - 疎行列 LU 分解 (比較用): scipy.sparse.linalg.spsolve
+    - 密行列 LU 分解 (比較用, 小規模のみ): numpy.linalg.solve
 
 理論的背景 (splu, solver="splu"):
     - Q は生成行列 (Q e = 0) なので階数落ち (rank(Q) = N-1)
@@ -23,7 +24,6 @@ GTH 法 (solver="gth", 既定):
       ValueError を送出する.
 """
 import numpy as np
-from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import spsolve
 
 from mmpp.gth_solver import solve_stationary_gth
@@ -59,8 +59,6 @@ def solve_stationary(
         ValueError: 未知の method/solver 指定, または (solver="gth" で)
             GTH の前提条件 (全状態が最終状態へ到達可能) を満たさない場合.
     """
-    N = Q.shape[0]
-
     if method not in ("sparse", "dense"):
         raise ValueError(f"Unknown method '{method}', use 'sparse' or 'dense'")
 

@@ -40,7 +40,6 @@ __all__ = [
     "bandwidths",
     "check_reachability",
     "to_banded",
-    "gth_sweep",
     "solve_stationary_gth",
     "build_LU",
 ]
@@ -129,19 +128,20 @@ def to_banded(Q, p: int, q: int) -> np.ndarray:
 
 @njit(cache=True)
 def _gth_forward(Bnd: np.ndarray, N: int, p: int, q: int) -> np.ndarray:
-    W = Bnd.shape[1]
+    # 最内ループは行 k の帯の中身を factor 倍して行 r に足すだけにし, SIMD で計算できるようにする.
+    # 分岐は要らない:
+    #   - c == r は対角の欄 Bnd[r, p] に書くだけで, この欄はどこからも読まない.
+    #   - g_kc == 0 なら 0 を足すだけで値は変わらない.
+    #   - k < r <= k+p, k < c <= k+q なので列 c - r + p は必ず帯の中に入る.
     alpha = np.zeros(N, dtype=np.float64)
     for k in range(N - 1):
-        hi_c = k + q
-        if hi_c > N - 1:
-            hi_c = N - 1
-        hi_r = k + p
-        if hi_r > N - 1:
-            hi_r = N - 1
+        n_c = min(q, N - 1 - k)           # c = k+1, ..., k+n_c
+        hi_r = min(k + p, N - 1)
+        row_k = Bnd[k, p + 1:p + 1 + n_c]
 
         a = 0.0
-        for c in range(k + 1, hi_c + 1):
-            a += Bnd[k, c - k + p]
+        for m in range(n_c):
+            a += row_k[m]
         alpha[k] = a
         if a == 0.0:
             continue
@@ -151,16 +151,10 @@ def _gth_forward(Bnd: np.ndarray, N: int, p: int, q: int) -> np.ndarray:
             if grk == 0.0:
                 continue
             factor = grk / a
-            for c in range(k + 1, hi_c + 1):
-                if c == r:
-                    continue
-                gkc = Bnd[k, c - k + p]
-                if gkc == 0.0:
-                    continue
-                col = c - r + p
-                if col < 0 or col >= W:
-                    continue
-                Bnd[r, col] += factor * gkc
+            start = k + 1 - r + p
+            row_r = Bnd[r, start:start + n_c]
+            for m in range(n_c):
+                row_r[m] += factor * row_k[m]
     return alpha
 
 
@@ -179,25 +173,8 @@ def _gth_backward(Bnd: np.ndarray, alpha: np.ndarray, N: int, p: int) -> np.ndar
     return x
 
 
-def gth_sweep(Q, p: int = None, q: int = None) -> Tuple[np.ndarray, np.ndarray, int, int]:
-    """GTH1+GTH2 の前進消去を実行し, スイープ後の帯格納行列 S と alpha を返す.
-
-    Returns:
-        S: 帯格納 (N, p+q+1) 配列. 消去掃引後の非対角成分.
-        alpha: 各 k の alpha_k (k=0..N-2; alpha[N-1] は未使用で 0).
-        p, q: 実際に使用した下帯幅 / 上帯幅.
-    """
-    N = Q.shape[0]
-    if p is None or q is None:
-        p, q = bandwidths(Q)
-    Bnd = to_banded(Q, p, q)
-    alpha = _gth_forward(Bnd, N, p, q)
-    return Bnd, alpha, p, q
-
-
 def solve_stationary_gth(
     Q,
-    return_fill: bool = False,
     return_factors: bool = False,
     check_irreducible: bool = True,
 ) -> np.ndarray:
@@ -205,15 +182,14 @@ def solve_stationary_gth(
 
     Args:
         Q: (N, N) 生成行列 (scipy.sparse). 対角要素は使用しない.
-        return_fill: True の場合 (pi, nnz_after_sweep) を返す.
         return_factors: True の場合 (pi, S, alpha, p, q) を返す
             (S, alpha は build_LU に渡して L, U を構築できる).
         check_irreducible: True の場合, 消去前に全状態が最終状態へ
             到達可能かを検証する (GTH の前提条件).
 
     Returns:
-        pi: 定常分布 (1D numpy 配列, サイズ N). return_fill/return_factors
-            が True の場合はタプルで追加情報も返す.
+        pi: 定常分布 (1D numpy 配列, サイズ N). return_factors が
+            True の場合はタプルで追加情報も返す.
     """
     N = Q.shape[0]
     if check_irreducible:
@@ -227,8 +203,6 @@ def solve_stationary_gth(
 
     if return_factors:
         return pi, Bnd, alpha, p, q
-    if return_fill:
-        return pi, int((Bnd != 0).sum())
     return pi
 
 

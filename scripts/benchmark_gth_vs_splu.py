@@ -9,8 +9,6 @@ import os
 import sys
 import time
 
-import numpy as np
-
 from mmpp import ModelParameters, build_generator
 from mmpp.solver import solve_stationary
 from mmpp.gth_solver import bandwidths
@@ -67,8 +65,7 @@ def bench_predictive():
     try:
         from mmpp_predictive import PredictiveModelParameters
         from mmpp_predictive import build_generator as build_gen_p
-        from mmpp_predictive.solver import solve_stationary as solve_p
-        from scipy.sparse.csgraph import breadth_first_order
+        from mmpp_predictive.solver import reachable_states, solve_stationary as solve_p
     except ImportError as e:
         print(f"Predictive モジュール読み込み失敗: {e}")
         return []
@@ -83,12 +80,7 @@ def bench_predictive():
         Q = build_gen_p(params)
         N_nominal = Q.shape[0]
 
-        Qc = Q.tocsr()
-        adj = Qc.copy()
-        adj.setdiag(0)
-        adj.eliminate_zeros()
-        reach = np.sort(breadth_first_order(
-            adj, i_start=0, directed=True, return_predecessors=False))
+        reach = reachable_states(Q)
         Qr = Q[reach][:, reach].tocsr()
         N_red = Qr.shape[0]
         p, q = bandwidths(Qr)

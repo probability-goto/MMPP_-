@@ -53,9 +53,9 @@ def test_default_is_false():
 
 def test_setup_cancelled_never():
     # 需要 0 で s=3: 通常は取り消すが, never_cancel_setup では取り消さない
-    assert setup_cancelled(1, 3, 0, 0, 2, 6, 4, False) is True
-    assert setup_cancelled(1, 3, 0, 0, 2, 6, 4, False, True) is False
-    assert setup_cancelled(1, 3, 0, 1, 2, 6, 0, True, True) is False
+    assert setup_cancelled(1, 3, 0, 0, 2, 6, 4, False)
+    assert not setup_cancelled(1, 3, 0, 0, 2, 6, 4, False, True)
+    assert not setup_cancelled(1, 3, 0, 1, 2, 6, 0, True, True)
 
 
 # ============================================================

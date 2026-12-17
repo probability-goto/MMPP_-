@@ -63,8 +63,8 @@ DES (`mmpp_sim`, `mmpp_predictive_sim`) は解析 (`mmpp`, `mmpp_predictive`) �
 - DES: Predictive 版は, ベース版の `SimStats`, サーバー数の関数, `EventType`, `run_replications`
   (シミュレータのクラスを渡す) を使い, `SimMetrics` はベース版を継承して E[S] と電力の係数だけを上書きする。
   シミュレータ本体 (イベントの規則) は別々に書いている (両者の一致をテストで確かめるため)
-- 解析: Predictive 版は, 生成行列の成分を積む `mmpp.generator.TransitionBuilder` と,
-  ベースモデルのソルバー (`mmpp.solver`) を使う。遷移の規則は別々に書いている
+- 解析: Predictive 版は, 生成行列の成分を積む `mmpp.generator.TransitionBuilder`,
+  サーバー数の関数, ベースモデルのソルバー (`mmpp.solver`) を使う。遷移の規則は別々に書いている
 
 ### `mmpp_experiments/` (スクリプトの共通部品)
 
@@ -76,6 +76,7 @@ DES (`mmpp_sim`, `mmpp_predictive_sim`) は解析 (`mmpp`, `mmpp_predictive`) �
 | `checks` | 1 点の検査 (保存則, 流量バランス, min π ≥ 0, P_block > 0), DES のウォームアップの診断 |
 | `csvio` | CSV の読み書き (1 点ごとに追記して中断から再開する), 進捗ログ |
 | `map_point` | 比較の地図 (実験 5) と実験 6 で共通の 1 点の計算, CSV の列, β の格子 |
+| `validation` | 実験 0 と 0-P で共通の設定, 解析と DES の照合の表示と図 |
 | `irreducibility` | 生成行列の既約性の確認 |
 | `plotting` | 図の軸の書き方と, 4 指標の図 |
 
@@ -214,7 +215,7 @@ pi = solve_stationary(Q, solver="splu")   # 従来の疎行列 LU 分解
   引き算を一切行わない消去法。各成分が**相対精度**で求まるため、
   P_block が 1e-15 を下回る領域でも精度が破綻しない
   (mpmath 50 桁の真値に対し相対誤差 ~1e-15 を維持)。
-  帯格納 + numba により標準設定 (c=20, K=200, b=5) で 0.17 秒/点。
+  帯格納 + numba により標準設定 (c=20, K=200, b=5) のベースモデルで約 0.03 秒/点。
 - **疎行列 LU 分解** (`solver="splu"`, scipy.sparse.linalg.spsolve): 従来手法。
   x_N = 1 固定で階数落ちを解消し、M 行列理論により非負性・一意性が保証される。
   ただし絶対誤差が ~1e-17 で頭打ちになるため、P_block が極小の領域では

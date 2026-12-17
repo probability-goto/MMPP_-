@@ -9,6 +9,7 @@ SimStats (時間重み付き統計) から同じ指標を計算する.
 (SimStats のリスト) が与えられている場合のみ使用できる.
 """
 import warnings
+from functools import cached_property
 from typing import Dict, List, Tuple, Union
 
 import numpy as np
@@ -52,8 +53,9 @@ class SimMetrics:
                 "stats は SimStats または SimStats のリストでなければならない"
             )
 
-    def _aggregate_stats(self) -> SimStats:
-        """全レプリケーションを合算した SimStats を返す (点推定用)."""
+    @cached_property
+    def _aggregate(self) -> SimStats:
+        """全レプリケーションを合算した SimStats (点推定用). 最初に使うときに 1 回だけ合算する."""
         agg = SimStats()
         for rep in self.replications:
             for state, dur in rep.state_duration.items():
@@ -64,13 +66,6 @@ class SimMetrics:
             agg.departure_sojourn_sum += rep.departure_sojourn_sum
             agg.departure_count += rep.departure_count
         return agg
-
-    def _require_replicated(self, method_name: str) -> None:
-        if not self._is_replicated:
-            raise RuntimeError(
-                f"{method_name} には SimStats のリスト (レプリケーション) が必要. "
-                "run_replications() の戻り値を SimMetrics に渡してください."
-            )
 
     # ---------- 点推定 (内部ヘルパー: 任意の SimStats に対して計算) ----------
     # 状態タプルは i が先頭, j が最後から 2 番目として読む. ベースの (i, j, F) と
@@ -170,43 +165,43 @@ class SimMetrics:
 
     def blocking_probability(self) -> float:
         """P_block = 状態 j=K の総滞在時間 / 総記録時間."""
-        return self._blocking_probability(self._aggregate_stats())
+        return self._blocking_probability(self._aggregate)
 
     def mean_queue_length(self) -> float:
         """E[j] = sum_states j * tau_state / T."""
-        return self._mean_queue_length(self._aggregate_stats())
+        return self._mean_queue_length(self._aggregate)
 
     def mean_busy(self) -> float:
         """E[B]: 平均処理中サーバー数."""
-        return self._mean_busy(self._aggregate_stats())
+        return self._mean_busy(self._aggregate)
 
     def mean_idle(self) -> float:
         """E[I]: 平均アイドル (Delayoff 中) サーバー数."""
-        return self._mean_idle(self._aggregate_stats())
+        return self._mean_idle(self._aggregate)
 
     def mean_setup(self) -> float:
         """E[S]: 平均セットアップ中サーバー数."""
-        return self._mean_setup(self._aggregate_stats())
+        return self._mean_setup(self._aggregate)
 
     def mean_off(self) -> float:
         """E[Off]: 平均オフサーバー数 (= c - E[B] - E[I] - E[S])."""
-        return self._mean_off(self._aggregate_stats())
+        return self._mean_off(self._aggregate)
 
     def effective_arrival_rate(self) -> float:
         """lambda_eff = 非ブロック到着数 / 総記録時間."""
-        return self._effective_arrival_rate(self._aggregate_stats())
+        return self._effective_arrival_rate(self._aggregate)
 
     def arrival_blocking_probability(self) -> float:
         """P_block^arrival = ブロック数 / 到着 attempt 総数."""
-        return self._arrival_blocking_probability(self._aggregate_stats())
+        return self._arrival_blocking_probability(self._aggregate)
 
     def mean_waiting_time(self) -> float:
         """E[W] = departure 済みジョブの sojourn time の平均."""
-        return self._mean_waiting_time(self._aggregate_stats())
+        return self._mean_waiting_time(self._aggregate)
 
     def utilization(self) -> float:
         """rho = E[B] / c."""
-        return self._utilization(self._aggregate_stats())
+        return self._utilization(self._aggregate)
 
     def energy_cost(
         self,
@@ -216,15 +211,15 @@ class SimMetrics:
         c_off: float = 0.0,
     ) -> float:
         """電力コスト = c_busy*E[B] + c_idle*E[I] + c_setup*E[S] + c_off*E[Off]."""
-        return self._energy_cost(self._aggregate_stats(), c_busy, c_idle, c_setup, c_off)
+        return self._energy_cost(self._aggregate, c_busy, c_idle, c_setup, c_off)
 
     def energy_cost_paper(self) -> float:
         """先行研究 (Le-Anh & Phung-Duc 2025) 5.2 節の公式に基づく電力コスト."""
-        return self._energy_cost_paper(self._aggregate_stats())
+        return self._energy_cost_paper(self._aggregate)
 
     def erp_paper(self) -> float:
         """ERP = E[W] * Cost (先行研究定義, paper cost formula 使用)."""
-        return self._erp_paper(self._aggregate_stats())
+        return self._erp_paper(self._aggregate)
 
     def all_metrics(self) -> Dict[str, float]:
         """全指標を辞書として返す (mmpp.Metrics.all_metrics と同一キー)."""
@@ -246,13 +241,18 @@ class SimMetrics:
 
     # ---------- 独立レプリケーション法による信頼区間 ----------
 
-    def _ci_from_values(self, values: list) -> Tuple[float, float, float]:
-        """レプリケーションごとの指標値のリストから (点推定, CI下限, CI上限) を計算する.
+    def _ci(self, estimator, *args) -> Tuple[float, float, float]:
+        """レプリケーションごとに estimator(rep, *args) を計算し, (点推定, CI下限, CI上限) を返す.
 
         inf/nan を含むレプリケーションは除外する. 除外が起きた場合は警告する
         (通常はレプリケーション長 (measurement_events) 不足のシグナル).
         """
-        arr_raw = np.asarray(values, dtype=float)
+        if not self._is_replicated:
+            raise RuntimeError(
+                "信頼区間には SimStats のリスト (レプリケーション) が必要. "
+                "run_replications() の戻り値を SimMetrics に渡してください."
+            )
+        arr_raw = np.asarray([estimator(rep, *args) for rep in self.replications], dtype=float)
         finite_mask = np.isfinite(arr_raw)
         n_excluded = int((~finite_mask).sum())
         if n_excluded > 0:
@@ -289,63 +289,43 @@ class SimMetrics:
 
     def blocking_probability_ci(self) -> Tuple[float, float, float]:
         """P_block の (点推定, CI下限, CI上限)."""
-        self._require_replicated("blocking_probability_ci")
-        values = [self._blocking_probability(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._blocking_probability)
 
     def mean_queue_length_ci(self) -> Tuple[float, float, float]:
         """E[j] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_queue_length_ci")
-        values = [self._mean_queue_length(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_queue_length)
 
     def mean_busy_ci(self) -> Tuple[float, float, float]:
         """E[B] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_busy_ci")
-        values = [self._mean_busy(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_busy)
 
     def mean_idle_ci(self) -> Tuple[float, float, float]:
         """E[I] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_idle_ci")
-        values = [self._mean_idle(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_idle)
 
     def mean_setup_ci(self) -> Tuple[float, float, float]:
         """E[S] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_setup_ci")
-        values = [self._mean_setup(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_setup)
 
     def mean_off_ci(self) -> Tuple[float, float, float]:
         """E[Off] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_off_ci")
-        values = [self._mean_off(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_off)
 
     def effective_arrival_rate_ci(self) -> Tuple[float, float, float]:
         """lambda_eff の (点推定, CI下限, CI上限)."""
-        self._require_replicated("effective_arrival_rate_ci")
-        values = [self._effective_arrival_rate(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._effective_arrival_rate)
 
     def arrival_blocking_probability_ci(self) -> Tuple[float, float, float]:
         """P_block^arrival の (点推定, CI下限, CI上限)."""
-        self._require_replicated("arrival_blocking_probability_ci")
-        values = [self._arrival_blocking_probability(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._arrival_blocking_probability)
 
     def mean_waiting_time_ci(self) -> Tuple[float, float, float]:
         """E[W] の (点推定, CI下限, CI上限)."""
-        self._require_replicated("mean_waiting_time_ci")
-        values = [self._mean_waiting_time(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._mean_waiting_time)
 
     def utilization_ci(self) -> Tuple[float, float, float]:
         """rho の (点推定, CI下限, CI上限)."""
-        self._require_replicated("utilization_ci")
-        values = [self._utilization(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._utilization)
 
     def energy_cost_ci(
         self,
@@ -355,39 +335,12 @@ class SimMetrics:
         c_off: float = 0.0,
     ) -> Tuple[float, float, float]:
         """energy_cost の (点推定, CI下限, CI上限)."""
-        self._require_replicated("energy_cost_ci")
-        values = [
-            self._energy_cost(rep, c_busy, c_idle, c_setup, c_off)
-            for rep in self.replications
-        ]
-        return self._ci_from_values(values)
+        return self._ci(self._energy_cost, c_busy, c_idle, c_setup, c_off)
 
     def energy_cost_paper_ci(self) -> Tuple[float, float, float]:
         """energy_cost_paper の (点推定, CI下限, CI上限)."""
-        self._require_replicated("energy_cost_paper_ci")
-        values = [self._energy_cost_paper(rep) for rep in self.replications]
-        return self._ci_from_values(values)
+        return self._ci(self._energy_cost_paper)
 
     def erp_paper_ci(self) -> Tuple[float, float, float]:
         """erp_paper の (点推定, CI下限, CI上限)."""
-        self._require_replicated("erp_paper_ci")
-        values = [self._erp_paper(rep) for rep in self.replications]
-        return self._ci_from_values(values)
-
-    def all_metrics_ci(self) -> Dict[str, Tuple[float, float, float]]:
-        """全指標の (点推定, CI下限, CI上限) を辞書として返す."""
-        return {
-            "P_block": self.blocking_probability_ci(),
-            "P_block_arrival": self.arrival_blocking_probability_ci(),
-            "E[j]": self.mean_queue_length_ci(),
-            "E[B]": self.mean_busy_ci(),
-            "E[I]": self.mean_idle_ci(),
-            "E[S]": self.mean_setup_ci(),
-            "E[Off]": self.mean_off_ci(),
-            "lambda_eff": self.effective_arrival_rate_ci(),
-            "E[W]": self.mean_waiting_time_ci(),
-            "rho": self.utilization_ci(),
-            "energy_cost": self.energy_cost_ci(),
-            "cost_paper": self.energy_cost_paper_ci(),
-            "ERP_paper": self.erp_paper_ci(),
-        }
+        return self._ci(self._erp_paper)

@@ -1,9 +1,8 @@
 """mmpp_predictive.state_space のテスト."""
 import numpy as np
-import pytest
 
 from mmpp_predictive.state_space import (
-    enumerate_is_pairs, build_is_index, state_to_idx, idx_to_state,
+    enumerate_is_pairs, build_is_index, is_pair_index, state_to_idx, idx_to_state,
     num_states, num_is_pairs, level_slice, pi_by_level,
     busy_count, idle_count, setup_target_delta
 )
@@ -13,6 +12,13 @@ def test_enumerate_is_pairs_count():
     c = 20
     pairs = enumerate_is_pairs(c)
     assert len(pairs) == (c + 1) * (c + 2) // 2  # = 231 for c=20
+
+
+def test_is_pair_index_matches_enumeration():
+    """生成行列で使う番号の式が, 列挙の順の番号と一致する."""
+    for c in (1, 4, 20):
+        i, s = np.array(enumerate_is_pairs(c)).T
+        assert np.array_equal(is_pair_index(i, s, c), np.arange(num_is_pairs(c)))
 
 
 def test_enumerate_is_pairs_constraint():

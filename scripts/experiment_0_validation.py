@@ -21,85 +21,21 @@
     python scripts/experiment_0_validation.py --quick  # 開発中の軽量実行
 """
 import argparse
-import os
-from typing import Dict, List, Tuple
 
 import numpy as np
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 from mmpp import ModelParameters
 from mmpp_sim import SimMetrics, run_replications
-from mmpp_experiments.checks import check_warmup_duration, conservation_and_flow_balance
+from mmpp_experiments.checks import check_warmup_duration
 from mmpp_experiments.evaluate import solve_base
-from mmpp_experiments.params import SYSTEM, build_mmpp as _build_mmpp_generic, compute_interarrival_cv
-
-
-# 実験計画のベースラインパラメータ (先行研究 6.3 節と同じ規模)
-BASELINE = dict(
-    **SYSTEM,   # c=20, K=200, b=5, mu=1
-    alpha=0.1,  # セットアップ率
-    beta=0.005,   # Delayoff 率
-)
-
-# 中バースト水準 (対称 2 位相 MMPP): delta = 到着率の相対振れ幅, sigma = 位相遷移率
-DELTA = 0.6
-SIGMA = 0.1
-
-# rho スイープ範囲・点数の既定値
-RHO_RANGE: Tuple[float, float] = (0.3, 0.95)
-
-# (指標キー, Metrics/SimMetrics 共通メソッド名, 表示ラベル)
-METRIC_SPECS: List[Tuple[str, str, str]] = [
-    ("P_block", "arrival_blocking_probability_stable", r"$P_{\mathrm{block}}$"),
-    ("E[N]", "mean_queue_length", r"$E[N]$"),
-    ("E[W]", "mean_waiting_time", r"$E[W]$"),
-    ("lambda_eff", "effective_arrival_rate", r"$\lambda_{\mathrm{eff}}$"),
-    ("rho_server", "utilization", r"$\rho_{\mathrm{server}}=E[B]/c$"),
-    ("Cost", "energy_cost_paper", "Cost"),
-]
-
-
-# 理論 (Metrics) と DES (SimMetrics) でメソッド名が違う指標: 理論 -> DES (_ci を付ける前)
-SIM_METHOD: Dict[str, str] = {"arrival_blocking_probability_stable": "arrival_blocking_probability"}
-
-
-def build_mmpp(
-    rho: float,
-    delta: float = DELTA,
-    sigma: float = SIGMA,
-    c: int = BASELINE["c"],
-    b: int = BASELINE["b"],
-    mu: float = BASELINE["mu"],
-) -> Tuple[np.ndarray, np.ndarray]:
-    """rho を与えて対称 2 位相 MMPP の C0, C1 を構築する (mmpp_experiments.params.build_mmpp の薄いラッパー)."""
-    return _build_mmpp_generic(rho, delta, sigma, c, b, mu)
+from mmpp_experiments.validation import (BASELINE, DELTA, RHO_RANGE, SIGMA, Comparison,
+                                         mmpp_at)
 
 
 def build_params(rho: float) -> ModelParameters:
     """rho に対応する ModelParameters を構築する (中バースト水準, BASELINE 固定)."""
-    C0, C1 = build_mmpp(rho)
+    C0, C1 = mmpp_at(rho)
     return ModelParameters(C0=C0, C1=C1, **BASELINE)
-
-
-def run_simulation(
-    params: ModelParameters,
-    seed: int,
-    warmup_events: int,
-    measurement_events: int,
-    n_reps: int,
-) -> Tuple[List, SimMetrics]:
-    """シミュレーション: 独立レプリケーション法 (run_replications) -> SimMetrics."""
-    replications = run_replications(
-        params,
-        n_reps=n_reps,
-        seed0=seed,
-        warmup_events=warmup_events,
-        measurement_events=measurement_events,
-    )
-    return replications, SimMetrics(params, replications)
 
 
 def parse_args() -> argparse.Namespace:
@@ -130,153 +66,25 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def _conservation_and_flow_balance(
-    label: str,
-    c: int,
-    b: int,
-    mu: float,
-    mean_busy: float,
-    mean_idle: float,
-    mean_setup: float,
-    mean_off: float,
-    lambda_eff: float,
-) -> Tuple[float, float]:
-    """保存則 E[B]+E[I]+E[S]+E[Off]=c と 流量バランス lambda_eff=b*mu*E[B] の誤差を返す.
-
-    Returns:
-        (conservation_error, flow_balance_error)
-    """
-    conservation_error, flow_balance_error = conservation_and_flow_balance(
-        c, b, mu, mean_busy, mean_idle, mean_setup, mean_off, lambda_eff,
-    )
-    print(
-        f"    [{label}] E[B]+E[I]+E[S]+E[Off]-c = {conservation_error:.3e}, "
-        f"lambda_eff - b*mu*E[B] = {flow_balance_error:.3e}"
-    )
-    return conservation_error, flow_balance_error
-
-
 def main() -> None:
     args = parse_args()
-    lo, hi = RHO_RANGE
-    rho_values = np.linspace(lo, hi, args.n_points) if args.rhos is None else np.array(args.rhos)
-
-    theory_vals: Dict[str, List[float]] = {k: [] for k, _, _ in METRIC_SPECS}
-    sim_pts: Dict[str, List[float]] = {k: [] for k, _, _ in METRIC_SPECS}
-    sim_err_lo: Dict[str, List[float]] = {k: [] for k, _, _ in METRIC_SPECS}
-    sim_err_hi: Dict[str, List[float]] = {k: [] for k, _, _ in METRIC_SPECS}
-
-    n_in_ci = 0
-    n_checked = 0
-    max_conservation_error = 0.0
-    max_flow_balance_error = 0.0
-
-    for rho in rho_values:
-        params = build_params(float(rho))
+    rho_values = (np.linspace(*RHO_RANGE, args.n_points) if args.rhos is None
+                  else np.array(args.rhos))
+    comparison = Comparison()
+    for rho in map(float, rho_values):
+        params = build_params(rho)
         theory = solve_base(params)
-        replications, sim_metrics = run_simulation(
-            params, args.seed, args.warmup_events,
-            args.measurement_events, args.n_reps,
+        replications = run_replications(
+            params, n_reps=args.n_reps, seed0=args.seed,
+            warmup_events=args.warmup_events, measurement_events=args.measurement_events,
         )
         check_warmup_duration(params, replications)
-
         print(f"\n=== rho = {rho:.4g} (lambda_bar = {params.lambda_bar:.4g}) ===")
-        print(f"  {'metric':<12}{'theory':>12}{'sim':>12}{'CI_lo':>12}{'CI_hi':>12}{'in_CI':>8}")
-
-        point_in_ci = 0
-        for key, method_name, _ in METRIC_SPECS:
-            theory_val = getattr(theory, method_name)()
-            pt, ci_lo, ci_hi = getattr(sim_metrics, f"{SIM_METHOD.get(method_name, method_name)}_ci")()
-
-            theory_vals[key].append(theory_val)
-            sim_pts[key].append(pt)
-            sim_err_lo[key].append(max(pt - ci_lo, 0.0))
-            sim_err_hi[key].append(max(ci_hi - pt, 0.0))
-
-            in_ci = ci_lo <= theory_val <= ci_hi
-            point_in_ci += int(in_ci)
-            n_checked += 1
-            n_in_ci += int(in_ci)
-            print(
-                f"  {key:<12}{theory_val:>12.5g}{pt:>12.5g}"
-                f"{ci_lo:>12.5g}{ci_hi:>12.5g}{'OK' if in_ci else 'NG':>8}"
-            )
-
-        print(f"  -> {point_in_ci}/{len(METRIC_SPECS)} 指標で理論値が 95% CI 内")
-
-        # 保存則・流量バランスチェック (理論: 定常分布から, シミュレーション: 合算統計の点推定から)
-        print("  [保存則・流量バランス]")
-        cons_err_t, flow_err_t = _conservation_and_flow_balance(
-            "theory", params.c, params.b, params.mu,
-            theory.mean_busy(), theory.mean_idle(), theory.mean_setup(), theory.mean_off(),
-            theory.effective_arrival_rate(),
-        )
-        cons_err_s, flow_err_s = _conservation_and_flow_balance(
-            "sim", params.c, params.b, params.mu,
-            sim_metrics.mean_busy(), sim_metrics.mean_idle(),
-            sim_metrics.mean_setup(), sim_metrics.mean_off(),
-            sim_metrics.effective_arrival_rate(),
-        )
-        max_conservation_error = max(max_conservation_error, cons_err_t, cons_err_s)
-        max_flow_balance_error = max(max_flow_balance_error, flow_err_t, flow_err_s)
-
-    print(f"\n=== 合格基準サマリ ===")
-    print(f"理論値が sim 95% CI 内: {n_in_ci}/{n_checked} (rho 点ごとに 6 指標中 5 つ以上が目安)")
-    print(f"保存則の最大誤差: {max_conservation_error:.3e}")
-    print(f"流量バランスの最大誤差: {max_flow_balance_error:.3e}")
-
+        comparison.add(rho, params, theory, SimMetrics(params, replications))
+    comparison.print_summary()
     if args.rhos is None:
-        _plot(args, rho_values, theory_vals, sim_pts, sim_err_lo, sim_err_hi)
-
-
-def _plot(
-    args: argparse.Namespace,
-    rho_values: np.ndarray,
-    theory_vals: Dict[str, List[float]],
-    sim_pts: Dict[str, List[float]],
-    sim_err_lo: Dict[str, List[float]],
-    sim_err_hi: Dict[str, List[float]],
-) -> None:
-    """6 指標を 2x3 のサブプロットにまとめて PNG に保存する."""
-    # キャプション用 CV: rho スイープ全域での変動幅を報告する
-    # (delta, sigma は rho に依らず固定だが, sigma/lambda_bar 比が変わるため
-    #  CV はわずかに rho 依存する. 中バースト水準では変動幅は小さい).
-    cvs = [compute_interarrival_cv(*build_mmpp(float(rho))) for rho in rho_values]
-    cv_lo, cv_hi = min(cvs), max(cvs)
-
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8))
-    for ax, (key, _, ylabel) in zip(axes.flat, METRIC_SPECS):
-        ax.plot(rho_values, theory_vals[key], "-", color="tab:blue", label="Theory")
-        ax.errorbar(
-            rho_values, sim_pts[key],
-            yerr=[sim_err_lo[key], sim_err_hi[key]],
-            fmt="o", color="tab:orange", capsize=3, markersize=4,
-            label="Simulation (95% CI)",
-        )
-        ax.set_xlabel(r"$\rho$", fontsize=16)
-        ax.set_ylabel(ylabel, fontsize=16)
-        ax.grid(alpha=0.3)
-
-    axes.flat[0].legend(loc="best", fontsize=14)
-
-    # 図中に題名は付けない (論文キャプション側に記載する). 題名に載せていた
-    # 設定情報はコンソールに出力して残す.
-    if abs(cv_hi - cv_lo) < 1e-3:
-        cv_label = f"CV of interarrival time = {cv_lo:.3f}"
-    else:
-        cv_label = f"CV of interarrival time = {cv_lo:.3f}-{cv_hi:.3f}"
-    print(
-        f"\nキャプション用情報: Experiment 0 (medium burst, "
-        f"delta={DELTA}, sigma={SIGMA}, {cv_label})"
-    )
-    fig.tight_layout()
-
-    os.makedirs(args.out_dir, exist_ok=True)
-    out_path = os.path.join(args.out_dir, "experiment_0_validation.png")
-    pdf_path = os.path.join(args.out_dir, "experiment_0_validation.pdf")
-    fig.savefig(out_path, dpi=150)
-    fig.savefig(pdf_path, dpi=100)
-    print(f"\n図を保存しました: {out_path}, {pdf_path}")
+        comparison.plot(args.out_dir, "experiment_0_validation",
+                        "Experiment 0", f"medium burst, delta={DELTA}, sigma={SIGMA}")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Predictive モデルの生成行列 Q の構築.
 
-状態 (i, s, j, F) からの遷移を直接列挙して疎行列を組み立てる (ベースの
-mmpp/generator.py と同じ COO -> CSR の組み立て方針).
+遷移の種類ごとに, 全状態 (i, s, j, F) からの遷移先と率を配列でまとめて計算し,
+疎行列を組み立てる (ベースの mmpp/generator.py と同じ COO -> CSR の組み立て方針).
 
 遷移の分類:
     1. 到着 (j < K):         (i, s, j, F) -> (i, s', j+1, F')  率 C1[F, F']
@@ -40,20 +40,21 @@ s=0 の状態でしか成り立たず, s=0 では取り消しがもともと起�
 保護の条件 i+s <= 0 は i=0 でしか成り立たず, i=0 では Delayoff は
 もともと起こらないので, やはりベースモデルに一致する.
 """
+import numpy as np
 from scipy.sparse import csr_matrix
 
 from mmpp.generator import TransitionBuilder, setup_servers as compute_required_s
 
 from mmpp_predictive.model import PredictiveModelParameters
 from mmpp_predictive.state_space import (
-    build_is_index,
-    state_to_idx,
-    num_states,
     busy_count,
-    idle_count,
-    setup_target_delta,
+    delayoff_rate,
+    enumerate_is_pairs,
+    is_pair_index,
+    num_is_pairs,
+    num_states,
     setup_cancelled,
-    delayoff_blocked,
+    setup_target_delta,
 )
 
 
@@ -65,83 +66,49 @@ def build_generator(params: PredictiveModelParameters) -> csr_matrix:
             各行の和は 0. 非対角成分は非負, 対角成分は非正.
     """
     c, K, b = params.c, params.K, params.b
-    mu, alpha, beta = params.mu, params.alpha, params.beta
-    n_target, gamma = params.n_target, params.gamma
-    protect = params.protect_presetup
-    protect_off = params.protect_delayoff
-    never_cancel = params.never_cancel_setup
+    n_target = params.n_target
     C0, C1 = params.C0, params.C1
     D_M = params.D_M
-
-    N = num_states(c, K, D_M)
-    is_index, is_pairs = build_is_index(c)
+    n_is = num_is_pairs(c)
 
     def idx(i, s, j, F):
-        return state_to_idx(i, s, j, F, c, K, D_M, is_index)
+        """state_to_idx と同じ j-major の番号 (配列用. 範囲は調べない)."""
+        return (j * n_is + is_pair_index(i, s, c)) * D_M + F
 
-    builder = TransitionBuilder(N)
-    add_transition = builder.add
+    # 全 (j, (i, s)) の格子: j は列ベクトル, i と s は行ベクトル
+    j = np.arange(K + 1)[:, None]
+    i, s = np.array(enumerate_is_pairs(c)).T
 
-    for (i, s) in is_pairs:
-        for j in range(K + 1):
-            for F in range(D_M):
-                src = idx(i, s, j, F)
+    # 到着後の s: 需要 S(i, j+1) が s を上回り, オフのサーバーがあれば 1 台増やす
+    s_arrival = s + ((compute_required_s(i, j + 1, b, c) > s) & (s < c - i))
+    service_rate = busy_count(i, j, b) * params.mu
 
-                # --- 1. 到着 ---
-                if j < K:
-                    j_new = j + 1
-                    s_needed = compute_required_s(i, j_new, b, c) #今 j 個ジョブがあって i 台アクティブなとき、追加で何台セットアップしていないと足りないか」という理想値
-                    s_new = s + 1 if (s_needed > s and s < c - i) else s
-                    for Fp in range(D_M):
-                        rate = C1[F, Fp]
-                        if rate > 0:
-                            dst = idx(i, s_new, j_new, Fp)
-                            add_transition(src, dst, rate)
-                else:
-                    # j = K: 到着ブロック. 位相遷移を伴う到着のみ残す.
-                    for Fp in range(D_M):
-                        if Fp == F:
-                            continue
-                        rate = C1[F, Fp]
-                        if rate > 0:
-                            dst = idx(i, s, K, Fp)
-                            add_transition(src, dst, rate)
+    # 率が 0 の遷移 (起こらない遷移) と自己ループは builder.add が捨てる
+    builder = TransitionBuilder(num_states(c, K, D_M))
+    for F in range(D_M):
+        src = idx(i, s, j, F)
 
-                # --- 2. セットアップ完了 ---
-                if s >= 1:
-                    dst = idx(i + 1, s - 1, j, F)
-                    add_transition(src, dst, s * alpha)
+        # --- 1. 到着 (j = K では到着ブロックで, 位相遷移を伴う到着だけが残る) ---
+        for Fp in range(D_M):
+            dst = np.where(j < K, idx(i, s_arrival, j + 1, Fp), idx(i, s, j, Fp))
+            builder.add(src, dst, C1[F, Fp])
 
-                # --- 3. バッチサービス完了 ---
-                B = busy_count(i, j, b)
-                if B > 0 and j >= b:
-                    j_new = j - b
-                    cancel = setup_cancelled(i, s, j_new, F, b, c,
-                                             n_target, protect, never_cancel)
-                    s_new = s - 1 if cancel else s
-                    dst = idx(i, s_new, j_new, F)
-                    add_transition(src, dst, B * mu)
+        # --- 2. セットアップ完了 ---
+        builder.add(src, idx(i + 1, s - 1, j, F), s * params.alpha)
 
-                # --- 4. Delayoff ---
-                I = idle_count(i, j, b)
-                if I > 0 and i >= 1 and not delayoff_blocked(
-                        i, s, F, n_target, protect_off):
-                    beta_F = gamma * beta if F == 0 else beta
-                    dst = idx(i - 1, s, j, F)
-                    add_transition(src, dst, I * beta_F)
+        # --- 3. バッチサービス完了 (B > 0 なら j >= b) ---
+        cancelled = setup_cancelled(i, s, j - b, F, b, c, n_target,
+                                    params.protect_presetup, params.never_cancel_setup)
+        builder.add(src, idx(i, s - cancelled, j - b, F), service_rate)
 
-                # --- 5, 6. MMPP 位相遷移 ---
-                for Fp in range(D_M):
-                    if Fp == F:
-                        continue
-                    rate = C0[F, Fp]
-                    if rate <= 0:
-                        continue
-                    if F == 0 and Fp == 1:
-                        delta_eff = setup_target_delta(i, s, n_target, c)
-                        dst = idx(i, s + delta_eff, j, Fp)
-                    else:
-                        dst = idx(i, s, j, Fp)
-                    add_transition(src, dst, rate)
+        # --- 4. Delayoff ---
+        builder.add(src, idx(i - 1, s, j, F), delayoff_rate(i, s, j, F, params))
+
+        # --- 5, 6. MMPP 位相遷移 (0 -> 1 は事前セットアップを伴う) ---
+        for Fp in range(D_M):
+            if Fp == F:
+                continue
+            delta = setup_target_delta(i, s, n_target, c) if (F, Fp) == (0, 1) else 0
+            builder.add(src, idx(i, s + delta, j, Fp), C0[F, Fp])
 
     return builder.to_csr()

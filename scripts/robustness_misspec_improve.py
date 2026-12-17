@@ -12,11 +12,10 @@ results/robustness_misspec.csv を読むだけで再計算はしない. 既存�
 """
 import argparse
 import csv
-import json
 import math
 import os
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 try:
     import robustness_misspec as rm
@@ -29,10 +28,6 @@ OUT_MD = os.path.join(rm.OUT_DIR, "robustness_misspec_improve.md")
 TABLE_X = [rm.X_GRID[i] for i in rm.TABLE_X_IDX]           # 0.1, 0.316, 1, 3.16, 10
 TABLE_Y = [0.75, 0.9, 0.95, 1.0, 1.1, 1.25, 1.4]
 AXES = ("r1", "rhoB")
-
-
-def load_settings() -> dict:
-    return json.load(open(rm.VERIFIED_JSON))
 
 
 def improvement_table(rows: List[dict]) -> Dict[Tuple[str, str], List[Tuple[float, float]]]:
@@ -77,20 +72,11 @@ def plot(rows: List[dict], settings: dict, imp, overwrite: bool) -> List[str]:
     out = []
     for label, s in settings.items():
         stem = FIG_STEM.format(label=label)
-        paths = [os.path.join(rm.FIG_DIR, f"{stem}.{e}") for e in ("pdf", "png")]
-        exist = [p for p in paths if os.path.exists(p)]
-        if exist and not overwrite:
-            raise FileExistsError(f"既存のファイルは上書きしない (--overwrite で上書き): {exist}")
-        style = {"base": dict(color=rm.MODEL_COLOR["base"], linestyle="-", marker="o",
-                              markersize=4, label="Base"),
-                 "proposed": dict(color=rm.MODEL_COLOR["proposed"], linestyle="--", marker="s",
-                                  markersize=4, label="Proposed")}
+        if not overwrite:
+            rm.refuse_existing(stem, " (--overwrite で上書き)")
         # 改善率の線は 1 本. 色とマーカーは Proposed と同じにし, 線は実線にする.
-        imp_style = dict(color=rm.MODEL_COLOR["proposed"], linestyle="-", marker="s",
-                         markersize=4)
+        imp_style = {**rm.MODEL_STYLE["proposed"], "linestyle": "-", "label": None}
         fig, axes = plt.subplots(2, 2, figsize=(11, 9))
-        xlabels = {"r1": r"actual $r_1$ / design $r_1$",
-                   "rhoB": r"actual $\rho_B$ / design $\rho_B$"}
         for j, axis in enumerate(AXES):
             # 上行: 改善率
             ax = axes[0, j]
@@ -106,7 +92,7 @@ def plot(rows: List[dict], settings: dict, imp, overwrite: bool) -> List[str]:
             ax = axes[1, j]
             for model in ("base", "proposed"):
                 xs, ys = rm.series(rows, label, axis, model, "P_block")
-                ax.plot(xs, ys, **style[model])
+                ax.plot(xs, ys, **rm.MODEL_STYLE[model])
             ax.set_ylabel(r"$P_{\mathrm{block}}$", fontsize=16)
             ax.legend(loc="upper right" if axis == "r1" else "upper left", fontsize=13)
             for i in range(2):
@@ -114,14 +100,10 @@ def plot(rows: List[dict], settings: dict, imp, overwrite: bool) -> List[str]:
                 ax.axvline(1.0, color="0.5", linestyle=":", linewidth=1)
                 if axis == "r1":
                     set_log_xaxis(ax)
-                ax.set_xlabel(xlabels[axis], fontsize=16)
+                ax.set_xlabel(rm.XLABEL[axis], fontsize=16)
                 ax.tick_params(labelsize=10)
                 ax.grid(alpha=0.3)
-        title = (rf"$\rho_B = {s['rho_B']:g}$, $r_1 = {s['r1']:.4g}$" + "\n" +
-                 rf"Base: $\beta^* = {rm.tex_sci(s['base_beta'])}$,   Proposed: "
-                 rf"$(\beta^*, n_{{\mathrm{{target}}}}, \gamma) = ({rm.tex_sci(s['pred_beta'])}, "
-                 rf"{s['pred_n_target']}, {s['pred_gamma']:g})$")
-        fig.suptitle(title, fontsize=14, y=0.995)
+        fig.suptitle(rm.design_title(s), fontsize=14, y=0.995)
         fig.tight_layout()
         fig.subplots_adjust(top=0.91)
         out += save_figure(fig, rm.FIG_DIR, stem)
@@ -129,13 +111,12 @@ def plot(rows: List[dict], settings: dict, imp, overwrite: bool) -> List[str]:
     return out
 
 
+g4 = rm.g4
+
+
 # ============================================================
 # 報告
 # ============================================================
-
-def g4(v: float) -> str:
-    return rm.g4(v)
-
 
 def sign_changes(series: List[Tuple[float, float]]) -> List[Tuple[float, float, float]]:
     """符号が変わる隣の 2 点 (x0, x1) と, その間を (x について) 線形補間して 0 になる x."""
@@ -150,20 +131,7 @@ def sign_changes(series: List[Tuple[float, float]]) -> List[Tuple[float, float, 
 
 
 def negative_ranges(series: List[Tuple[float, float]]) -> str:
-    segs, cur = [], None
-    for x, v in series:
-        if v < 0:
-            cur = [x, x] if cur is None else [cur[0], x]
-        elif cur is not None:
-            segs.append(cur)
-            cur = None
-    if cur is not None:
-        segs.append(cur)
-    if not segs:
-        return "なし"
-    n = sum(1 for _, v in series if v < 0)
-    return ", ".join(f"{g4(a)}" if a == b else f"{g4(a)}〜{g4(b)}" for a, b in segs) + \
-        f" (格子点 {n} 点)"
+    return rm.ranges_where([x for x, _ in series], [v < 0 for _, v in series], g4, "格子点 ")
 
 
 def check_direct(imp) -> Tuple[float, int]:
@@ -265,7 +233,7 @@ def main() -> None:
     a = ap.parse_args()
     if not os.path.exists(rm.VERIFIED_JSON):
         sys.exit(f"{rm.VERIFIED_JSON} がない")
-    settings = load_settings()
+    settings = rm.load_settings()
     rows = rm.read_csv()
     imp = improvement_table(rows)
     figs = plot(rows, settings, imp, a.overwrite)

@@ -3,7 +3,6 @@
 end-to-end のワークフロー確認と、既知の解析解との比較.
 """
 import numpy as np
-import pytest
 
 from mmpp import (
     ModelParameters,

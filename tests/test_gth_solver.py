@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from mmpp import ModelParameters, build_generator
+from mmpp import build_generator
 from mmpp.gth_solver import (
     bandwidths,
     check_reachability,

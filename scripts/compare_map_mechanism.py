@@ -31,7 +31,6 @@ results/compare_map/ の CSV と summary.csv を読み, マスごとに次を計
         # 描く rho_B を絞る (図は figures/compare_map_mechanism_rho08_112.{pdf,png})
 """
 import argparse
-import csv
 import os
 from typing import Dict, List, Optional, Sequence
 
@@ -95,7 +94,7 @@ def quiet_optimal_beta(rho_B: float) -> float:
 
 
 def analyze() -> List[dict]:
-    summary = list(csv.DictReader(open(os.path.join(cm.OUT_DIR, "summary.csv"), encoding="utf-8")))
+    summary = read_rows(os.path.join(cm.OUT_DIR, "summary.csv"))
     cell_rows = {rb: read_rows(cm.csv_path(rb)) for rb in cm.RHO_B_LEVELS}
     beta_qs = {rb: quiet_optimal_beta(rb) for rb in cm.RHO_B_LEVELS}
     out = []

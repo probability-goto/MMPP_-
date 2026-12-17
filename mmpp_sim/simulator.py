@@ -13,7 +13,7 @@ mmpp.generator には依存しない. ModelParameters のみ共通で使う.
     (無記憶性) なので, これは真の CTMC 軌道と統計的に同一の分布を持つ.
 """
 from collections import deque
-from typing import Deque, List, Tuple
+from typing import Deque, Dict, List, Tuple
 
 import numpy as np
 
@@ -85,12 +85,8 @@ class Simulator:
         self.time: float = 0.0
         # 系内ジョブの到着時刻を FIFO で保持 (departure 時に sojourn time を計算するため)
         self.fifo: Deque[float] = deque()
-
-    def reset(self) -> None:
-        """状態を初期状態 (i=0, j=0, F=0), 時刻 0 にリセットする (乱数系列は継続)."""
-        self.state = (0, 0, 0)
-        self.time = 0.0
-        self.fifo.clear()
+        # 状態 -> (イベントメニュー, 合計率). メニューは状態だけで決まるので 1 回だけ作る
+        self._menus: Dict[Tuple[int, int, int], Tuple[list, float]] = {}
 
     # ------------------------------------------------------------------
     # イベントメニュー構築
@@ -149,8 +145,12 @@ class Simulator:
         i, j, F = old_state
         p = self.params
 
-        candidates = self._event_menu(old_state)
-        total_rate = sum(rate for rate, _, _ in candidates)
+        menu = self._menus.get(old_state)
+        if menu is None:
+            candidates = self._event_menu(old_state)
+            menu = candidates, sum(rate for rate, _, _ in candidates)
+            self._menus[old_state] = menu
+        candidates, total_rate = menu
         if total_rate <= 0:
             raise RuntimeError(f"状態 {old_state} から遷移可能なイベントがありません")
 

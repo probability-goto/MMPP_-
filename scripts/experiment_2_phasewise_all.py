@@ -16,12 +16,11 @@
     python scripts/experiment_2_phasewise_all.py
 """
 import argparse
-import csv
 import os
 from typing import Dict, List, Optional, Sequence
 
 from mmpp_experiments import design as d
-from mmpp_experiments.csvio import read_rows
+from mmpp_experiments.csvio import read_rows, write_csv
 
 ALPHA_LEVELS = [0.005, 0.1, 1.0]
 PHASES = [("short", "短", d.sigma_of(d.R1_SHORT)), ("long", "長", d.sigma_of(d.R1_LONG))]
@@ -133,17 +132,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     rows_b = read_rows(os.path.join(args.csv_dir, "experiment_2_phasewise.csv"))
     rows = build(rows_a, rows_b)
 
-    def write_csv(path):
-        with open(path, "w", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=FIELDS)
-            w.writeheader()
-            w.writerows(rows)
-
     def write_md(path):
         with open(path, "w", encoding="utf-8") as f:
             f.write(to_markdown(rows))
 
-    _write_new(os.path.join(args.csv_dir, "exp2_phasewise_all.csv"), write_csv)
+    _write_new(os.path.join(args.csv_dir, "exp2_phasewise_all.csv"),
+               lambda path: write_csv(path, FIELDS, rows))
     _write_new(os.path.join(args.csv_dir, "exp2_phasewise_all.md"), write_md)
 
 

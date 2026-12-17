@@ -27,7 +27,7 @@ from typing import List, Tuple
 
 import numpy as np
 
-from mmpp.generator import setup_servers as compute_required_s
+from mmpp.generator import busy_servers, idle_servers, setup_servers as compute_required_s
 
 
 def enumerate_is_pairs(c: int) -> List[Tuple[int, int]]:
@@ -53,6 +53,14 @@ def build_is_index(c: int) -> Tuple[dict, List[Tuple[int, int]]]:
     pairs = enumerate_is_pairs(c)
     is_index = {pair: idx for idx, pair in enumerate(pairs)}
     return is_index, pairs
+
+
+def is_pair_index(i, s, c: int):
+    """(i, s) -> 線形インデックス iota(i, s) の式 (配列用. 範囲は調べない).
+
+    build_is_index の辞書と同じ番号で, i より小さい組の数 sum_{k<i} (c-k+1) に s を足したもの.
+    """
+    return i * (c + 1) - i * (i - 1) // 2 + s
 
 
 def state_to_idx(i: int, s: int, j: int, F: int,
@@ -93,35 +101,29 @@ def pi_by_level(pi, c: int, K: int, D_M: int) -> np.ndarray:
     return np.asarray(pi).reshape(K + 1, num_is_pairs(c), D_M)
 
 
-def busy_count(i: int, j: int, b: int) -> int:
-    """ビジーサーバー数 B(i, j) = min(i, floor(j/b))."""
-    return min(i, j // b)
+# 以下の関数の i, s, j は整数でも numpy の整数配列でもよい (配列なら要素ごとに計算する).
+# 生成行列と指標の両方で使う. F は整数だけを受け取る.
+
+# ビジーサーバー数 B(i, j) = min(i, floor(j/b)) とアイドルサーバー数 I(i, j) = i - B(i, j).
+# s によらないのでベースモデルと同じ関数を使う.
+busy_count = busy_servers
+idle_count = idle_servers
 
 
-def idle_count(i: int, j: int, b: int) -> int:
-    """アイドル (Delayoff 中) サーバー数 I(i, j) = i - B(i, j).
-
-    busy_count と同じ floor(j/b) 基準で計算する (ceil を使うと
-    busy_count との整合性が崩れる).
-    """
-    return i - busy_count(i, j, b)
-
-
-def setup_target_delta(i: int, s: int, n_target: int, c: int) -> int:
+def setup_target_delta(i, s, n_target: int, c: int):
     """事前セットアップの発動台数 Delta_eff を計算する.
 
     Delta = max(n_target - i - s, 0)
     Delta_eff = min(Delta, c - i - s)  (オフサーバー不足によるクリップ)
     """
-    delta = max(n_target - i - s, 0)
-    delta_eff = min(delta, c - i - s)
-    return delta_eff
+    delta = np.maximum(n_target - i - s, 0)
+    return np.minimum(delta, c - i - s)
 
 
-def setup_cancelled(i: int, s: int, j_new: int, F: int,
+def setup_cancelled(i, s, j_new, F: int,
                     b: int, c: int, n_target: int,
                     protect_presetup: bool,
-                    never_cancel_setup: bool = False) -> bool:
+                    never_cancel_setup: bool = False):
     """バッチ完了 (j -> j_new = j-b) でセットアップが 1 台取り消されるか.
 
     既定 (protect_presetup=False): 需要 S(i, j_new) が s を下回れば取り消す.
@@ -132,16 +134,27 @@ def setup_cancelled(i: int, s: int, j_new: int, F: int,
     if never_cancel_setup:
         return False
     cancel = compute_required_s(i, j_new, b, c) < s
-    if protect_presetup and F == 1 and i + s <= n_target:
-        cancel = False
+    if protect_presetup and F == 1:
+        cancel = cancel & (i + s > n_target)
     return cancel
 
 
-def delayoff_blocked(i: int, s: int, F: int, n_target: int,
-                     protect_delayoff: bool) -> bool:
+def delayoff_blocked(i, s, F: int, n_target: int, protect_delayoff: bool):
     """Delayoff (i,s) -> (i-1,s) が保護により止められるか.
 
     protect_delayoff=True のとき, バースト位相 F=1 で i+s <= n_target の間は
     Delayoff を起こさない (i+s を n_target 未満に落とさない).
     """
-    return protect_delayoff and F == 1 and i + s <= n_target
+    if not (protect_delayoff and F == 1):
+        return False
+    return i + s <= n_target
+
+
+def delayoff_rate(i, s, j, F: int, params):
+    """Delayoff (i,s) -> (i-1,s) の率 I(i,j) beta_F (保護で止められる状態では 0).
+
+    beta_F は通常位相 F=0 で gamma * beta, それ以外で beta.
+    """
+    beta_F = params.gamma * params.beta if F == 0 else params.beta
+    blocked = delayoff_blocked(i, s, F, params.n_target, params.protect_delayoff)
+    return np.where(blocked, 0.0, idle_count(i, j, params.b) * beta_F)

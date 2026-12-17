@@ -30,18 +30,27 @@ solver="gth" 利用時は縮約後の帯幅 (p, q) を実測し, 計算量 N*p*q
 import warnings
 
 import numpy as np
-from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import breadth_first_order
 
 from mmpp.solver import solve_stationary as _solve_stationary_base
 from mmpp.gth_solver import bandwidths as _bandwidths
 
-__all__ = ["solve_stationary"]
+__all__ = ["reachable_states", "solve_stationary"]
 
 # 縮約後の計算量 N*p*q がこの値を超えたら警告する (GTH の計算量は
 # O(N*p*q) であり, predictive モデルは 1 レベルあたりの状態数が
 # ベースモデルより多く p, q が大きいため, 積そのものを監視する).
 _COST_WARN_THRESHOLD = 5e8
+
+
+def reachable_states(Q, start_index: int = 0) -> np.ndarray:
+    """start_index から到達可能な状態のインデックス (昇順). 対角成分 (負) は無視する."""
+    adjacency = Q.tocsr().copy()
+    adjacency.setdiag(0)
+    adjacency.eliminate_zeros()
+    return np.sort(breadth_first_order(
+        adjacency, i_start=start_index, directed=True, return_predecessors=False
+    ))
 
 
 def solve_stationary(
@@ -66,21 +75,8 @@ def solve_stationary(
     N = Q.shape[0]
     Q = Q.tocsr()
 
-    # 対角成分 (負) を除いた隣接構造で到達可能性を判定する
-    adjacency = Q.copy()
-    adjacency.setdiag(0)
-    adjacency.eliminate_zeros()
-
-    reachable = breadth_first_order(
-        adjacency, i_start=start_index, directed=True, return_predecessors=False
-    )
-
-    if len(reachable) == N:
-        Q_reduced = Q
-        reachable = None
-    else:
-        reachable = np.sort(reachable)
-        Q_reduced = Q[reachable][:, reachable].tocsr()
+    reachable = reachable_states(Q, start_index)
+    Q_reduced = Q if len(reachable) == N else Q[reachable][:, reachable].tocsr()
 
     if solver == "gth":
         p, q = _bandwidths(Q_reduced)
@@ -96,9 +92,6 @@ def solve_stationary(
             )
 
     pi_reduced = _solve_stationary_base(Q_reduced, solver=solver, method=method)
-
-    if reachable is None:
-        return pi_reduced
 
     pi = np.zeros(N)
     pi[reachable] = pi_reduced

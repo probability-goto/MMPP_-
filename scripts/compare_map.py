@@ -50,7 +50,6 @@ Predictive の探索 (保護あり: protect_presetup=protect_delayoff=True):
     python scripts/compare_map.py --report        # 集計 (report.md, summary.csv, 図)
 """
 import argparse
-import csv
 import itertools
 import os
 import time
@@ -60,7 +59,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from mmpp_experiments import map_point
-from mmpp_experiments.csvio import append_row, log_line, read_rows
+from mmpp_experiments.csvio import append_row, log_line, read_rows, write_csv
 from mmpp_experiments.evaluate import COMMON_KEYS
 
 
@@ -470,12 +469,13 @@ def cell_summary(rows: List[dict]) -> dict:
 def summaries(out_dir: str = OUT_DIR) -> Dict[Tuple[float, float], dict]:
     res = {}
     for rho_B in RHO_B_LEVELS:
-        rows = _convert(read_rows(csv_path(rho_B, out_dir)))
+        by_r1: Dict[float, List[dict]] = {}
+        for r in read_rows(csv_path(rho_B, out_dir)):
+            by_r1.setdefault(float(r["r1"]), []).append(r)
         for r1 in r1_levels(rho_B):
-            cr = [r for r in rows if r["r1"] == r1]
-            if cr and not next_points(rho_B, r1, [r for r in read_rows(csv_path(rho_B, out_dir))
-                                                   if float(r["r1"]) == r1]):
-                res[(rho_B, r1)] = cell_summary(cr)
+            rows = by_r1.get(r1, [])
+            if rows and not next_points(rho_B, r1, rows):
+                res[(rho_B, r1)] = cell_summary(_convert(rows))
     return res
 
 
@@ -530,61 +530,55 @@ def _md_matrix(title, sm, fn) -> List[str]:
     return lines + [""]
 
 
-def _combo_label(c: dict) -> str:
-    if c["pred_is_base"]:
+def combo_label(is_base: bool, n_target: int, gamma: float) -> str:
+    """ヒートマップのマスに書く最良点の組."""
+    if is_base:
         return "Base"
-    return rf"$n_{{\mathrm{{target}}}}$={c['pred']['n_target']}" + "\n" + rf"$\gamma$={c['pred']['gamma']:g}"
+    return rf"$n_{{\mathrm{{target}}}}$={n_target}" + "\n" + rf"$\gamma$={gamma:g}"
 
 
-def plot_improvement(sm, fig_dir: str = FIG_DIR) -> List[str]:
-    """改善率 [%] のヒートマップ (行 rho_B, 列 r1). 同等のマスは灰色で, 最良点の組を示さない."""
+def draw_heatmap(cells: Dict[Tuple[float, float], dict], vmax: float, cbar_label: str,
+                 stem: str, fig_dir: str) -> List[str]:
+    """改善率のヒートマップ (行 rho_B, 列 r1) を描く. 固定の上限の図 (compare_map_fixedP) と共通.
+
+    cells は (rho_B, r1) -> マスの内容で, 次のどちらか. ないマスには「—」を書く.
+        dict(value=改善率 [%], label=最良点の組)  label が None なら「同等」で, 灰色にして値だけを書く
+        dict(color=塗りの色, texts=[(縦の位置, 文字列, 大きさ, 文字の色), ...])
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from matplotlib.colors import ListedColormap, Normalize
 
-    M = np.full((len(RHO_B_LEVELS), len(R1_ALL)), np.nan)
-    for i, rho_B in enumerate(RHO_B_LEVELS):
-        for j, r1 in enumerate(R1_ALL):
-            if (rho_B, r1) in sm:
-                M[i, j] = 100 * sm[(rho_B, r1)]["improvement"]
-    improved = np.zeros_like(M, dtype=bool)
-    for (rho_B, r1), c in sm.items():
-        improved[RHO_B_LEVELS.index(rho_B), R1_ALL.index(r1)] = c["verdict"] == "改善"
-    vmax = np.nanmax(np.where(improved, M, np.nan)) if improved.any() else 1.0
-    vmax = vmax if np.isfinite(vmax) and vmax > 0 else 1.0
     # 薄すぎる色は灰色 (同等) や背景と区別しにくいので Blues の 0.15 から使う.
     # マスとカラーバーで同じ色の対応にする
     cmap = ListedColormap(plt.get_cmap("Blues")(np.linspace(0.15, 1.0, 256)))
     norm = Normalize(vmin=0, vmax=vmax)
-    gray = (0.85, 0.85, 0.85, 1)
+
+    rgba = np.ones((len(RHO_B_LEVELS), len(R1_ALL), 4))
+    texts = []
+    for (rho_B, r1), cell in cells.items():
+        i, j = RHO_B_LEVELS.index(rho_B), R1_ALL.index(r1)
+        if "value" not in cell:
+            color, lines = cell["color"], cell["texts"]
+        elif cell["label"] is None:
+            color, lines = (0.85, 0.85, 0.85, 1), [(0, f"{cell['value']:.2f}%", 12, "0.35")]
+        else:
+            color = cmap(norm(cell["value"]))
+            text_color = "white" if norm(cell["value"]) > 0.6 else "black"
+            lines = [(0.2, f"{cell['value']:.2f}%", 13, text_color),
+                     (-0.17, cell["label"], 10, text_color)]
+        rgba[i, j] = color
+        texts += [(j, i + dy, *rest) for dy, *rest in lines]
+    texts += [(j, i, "—", 13, "0.5") for i, rho_B in enumerate(RHO_B_LEVELS)
+              for j, r1 in enumerate(R1_ALL) if (rho_B, r1) not in cells]
 
     fig = plt.figure(figsize=(12, 5.2))
     ax = fig.add_axes([0.08, 0.13, 0.9, 0.68])
-    rgba = np.ones(M.shape + (4,))
-    for i in range(M.shape[0]):
-        for j in range(M.shape[1]):
-            if not np.isfinite(M[i, j]):
-                rgba[i, j] = (1, 1, 1, 1)
-            elif improved[i, j]:
-                rgba[i, j] = cmap(norm(M[i, j]))
-            else:
-                rgba[i, j] = gray
     ax.imshow(rgba, aspect="auto", origin="lower")
-    for (rho_B, r1), c in sm.items():
-        i, j = RHO_B_LEVELS.index(rho_B), R1_ALL.index(r1)
-        if not improved[i, j]:
-            ax.text(j, i, f"{M[i, j]:.2f}%", ha="center", va="center", fontsize=12, color="0.35")
-            continue
-        color = "white" if norm(M[i, j]) > 0.6 else "black"
-        ax.text(j, i + 0.2, f"{M[i, j]:.2f}%", ha="center", va="center", fontsize=13,
-                color=color)
-        ax.text(j, i - 0.17, _combo_label(c), ha="center", va="center", fontsize=10,
-                color=color, linespacing=1.5)
-    for i, rho_B in enumerate(RHO_B_LEVELS):
-        for j, r1 in enumerate(R1_ALL):
-            if (rho_B, r1) not in sm:
-                ax.text(j, i, "—", ha="center", va="center", fontsize=13, color="0.5")
+    for x, y, text, size, color in texts:
+        ax.text(x, y, text, ha="center", va="center", fontsize=size, color=color,
+                linespacing=1.5)
     # マスの境界 (2px 相当の白線)
     ax.set_xticks(np.arange(-0.5, len(R1_ALL)), minor=True)
     ax.set_yticks(np.arange(-0.5, len(RHO_B_LEVELS)), minor=True)
@@ -597,17 +591,30 @@ def plot_improvement(sm, fig_dir: str = FIG_DIR) -> List[str]:
     ax.set_xlabel(r"$r_1$", fontsize=14)
 
     cax = fig.add_axes([0.08, 0.90, 0.35, 0.03])
-    sm_ = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-    cb = fig.colorbar(sm_, cax=cax, orientation="horizontal")
-    cb.set_label("ERP improvement vs Base [%]", fontsize=10)
+    cb = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=norm), cax=cax,
+                      orientation="horizontal")
+    cb.set_label(cbar_label, fontsize=10)
     cax.xaxis.set_label_position("top")
     os.makedirs(fig_dir, exist_ok=True)
-    png = os.path.join(fig_dir, "compare_map_improvement.png")
-    pdf = os.path.splitext(png)[0] + ".pdf"
-    fig.savefig(png, dpi=150, bbox_inches="tight")
-    fig.savefig(pdf, dpi=150, bbox_inches="tight")
+    paths = [os.path.join(fig_dir, f"{stem}.{ext}") for ext in ("pdf", "png")]
+    for path in paths:
+        fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
-    return [pdf, png]
+    return paths
+
+
+def plot_improvement(sm, fig_dir: str = FIG_DIR) -> List[str]:
+    """改善率 [%] のヒートマップ (行 rho_B, 列 r1). 同等のマスは灰色で, 最良点の組を示さない."""
+    cells = {}
+    for key, c in sm.items():
+        p = c["pred"]
+        cells[key] = dict(
+            value=100 * c["improvement"],
+            label=combo_label(c["pred_is_base"], p["n_target"], p["gamma"])
+            if c["verdict"] == "改善" else None)
+    vmax = max((x["value"] for x in cells.values() if x["label"] is not None), default=1.0)
+    return draw_heatmap(cells, vmax, "ERP improvement vs Base [%]",
+                        "compare_map_improvement", fig_dir)
 
 
 def report(out_dir: str = OUT_DIR, fig_dir: str = FIG_DIR) -> str:
@@ -624,10 +631,7 @@ def report(out_dir: str = OUT_DIR, fig_dir: str = FIG_DIR) -> str:
 
     rows_out = [summary_row(sm[k]) for k in sorted(sm)]
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "summary.csv"), "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=SUMMARY_FIELDS)
-        w.writeheader()
-        w.writerows(rows_out)
+    write_csv(os.path.join(out_dir, "summary.csv"), SUMMARY_FIELDS, rows_out)
 
     n_pts = sum(c["n_points"] for c in sm.values())
     n_reused = sum(c["n_reused"] for c in sm.values())

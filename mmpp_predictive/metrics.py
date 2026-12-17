@@ -14,14 +14,22 @@ import numpy as np
 
 from mmpp_predictive.model import PredictiveModelParameters
 from mmpp_predictive.state_space import (
-    build_is_index,
     busy_count,
+    delayoff_rate,
+    enumerate_is_pairs,
     idle_count,
     pi_by_level,
-    setup_target_delta,
     setup_cancelled,
-    delayoff_blocked,
+    setup_target_delta,
 )
+
+
+def _sum_in_order(terms: np.ndarray) -> float:
+    """配列の要素を並びの順に 1 つずつ足した和.
+
+    sum() は足す順が違い, 末尾の桁が保存済みの CSV と変わるので使わない.
+    """
+    return float(np.cumsum(terms)[-1])
 
 
 class Metrics:
@@ -38,74 +46,40 @@ class Metrics:
         p = self.params
         c, K, b = p.c, p.K, p.b
         D_M = p.D_M
-        _, is_pairs = build_is_index(c)
         lambdas = p.lambdas
-        pi3 = pi_by_level(self.pi, c, K, D_M)  # 添字 [j, iota(i,s), F]
+        # 添字 [iota(i,s), j, F]. 以下の和はすべてこの順に足す
+        pi3 = pi_by_level(self.pi, c, K, D_M).swapaxes(0, 1)
+        pi_j = pi3.sum(axis=2)
+        i, s = (x[:, None] for x in np.array(enumerate_is_pairs(c)).T)
+        j = np.arange(K + 1)
 
-        E_B = 0.0
-        E_S = 0.0
-        E_I = 0.0
-        E_N = 0.0
-        P_block_time = 0.0
-        lambda_eff = 0.0
+        B = busy_count(i, j, b)
+        self.E_B = _sum_in_order(B * pi_j)
+        self.E_S = _sum_in_order(s * pi_j)
+        self.E_I = _sum_in_order(idle_count(i, j, b) * pi_j)
+        self.E_off = c - self.E_B - self.E_S - self.E_I
+        self.E_N = _sum_in_order(j * pi_j)
+        self.P_block_time = _sum_in_order(pi_j[:, K])
+
+        arrival = (pi3 * lambdas).sum(axis=2)
+        self.lambda_eff = _sum_in_order(arrival[:, :K])
         # j=K のブロック状態における到着率の重み付き質量。
         # P_block^arrival を引き算なしで求めるために使う (下記参照)。
-        block_arrival_mass = 0.0
-        # P1 の診断用: F=0 の質量のうち Delta_eff > 0 の部分と Delta_eff の重み付き和,
-        # およびバッチ完了でセットアップが取り消される率 (mu 倍する前).
-        fire_mass = 0.0
-        launch_mass = 0.0
-        cancel_mass = 0.0
+        block_arrival_mass = _sum_in_order(arrival[:, K])
+
+        # P1 の診断用: F=0 の質量のうち Delta_eff > 0 の部分と Delta_eff の重み付き和
+        delta_eff = setup_target_delta(i, s, p.n_target, c)
+        fire_mass = _sum_in_order((delta_eff > 0) * pi3[:, :, 0])
+        launch_mass = _sum_in_order(delta_eff * pi3[:, :, 0])
+        # バッチ完了でセットアップが取り消される率 (mu 倍する前). B = 0 なら完了は起こらない
+        cancelled = np.stack([
+            np.broadcast_to(setup_cancelled(i, s, j - b, F, b, c, p.n_target,
+                                            p.protect_presetup, p.never_cancel_setup), B.shape)
+            for F in range(D_M)], axis=2)
+        cancel_mass = _sum_in_order(B[:, :, None] * cancelled * pi3)
         # Delayoff 率 (保護で止められる状態を除く)
-        delayoff_rate = 0.0
-
-        for is_idx, (i, s) in enumerate(is_pairs):
-            for j in range(K + 1):
-                pi_slice = pi3[j, is_idx]
-                pi_sum = float(pi_slice.sum())
-                if pi_sum == 0.0:
-                    continue
-
-                B = busy_count(i, j, b)
-                I = idle_count(i, j, b)
-
-                E_B += B * pi_sum
-                E_S += s * pi_sum
-                E_I += I * pi_sum
-                E_N += j * pi_sum
-
-                delta_eff = setup_target_delta(i, s, p.n_target, c)
-                if delta_eff > 0:
-                    fire_mass += float(pi_slice[0])
-                    launch_mass += delta_eff * float(pi_slice[0])
-
-                if I > 0 and i >= 1:
-                    for F in range(D_M):
-                        if not delayoff_blocked(i, s, F, p.n_target,
-                                                p.protect_delayoff):
-                            beta_F = p.gamma * p.beta if F == 0 else p.beta
-                            delayoff_rate += I * beta_F * float(pi_slice[F])
-
-                if B > 0 and j >= b:
-                    for F in range(D_M):
-                        if setup_cancelled(i, s, j - b, F, b, c,
-                                           p.n_target, p.protect_presetup,
-                                           p.never_cancel_setup):
-                            cancel_mass += B * float(pi_slice[F])
-
-                if j == K:
-                    P_block_time += pi_sum
-                    block_arrival_mass += float(pi_slice @ lambdas)
-                else:
-                    lambda_eff += float(pi_slice @ lambdas)
-
-        self.E_B = E_B
-        self.E_S = E_S
-        self.E_I = E_I
-        self.E_off = c - E_B - E_S - E_I
-        self.E_N = E_N
-        self.P_block_time = P_block_time
-        self.lambda_eff = lambda_eff
+        rates = np.stack([delayoff_rate(i, s, j, F, p) for F in range(D_M)], axis=2)
+        self.delayoff_rate = _sum_in_order(rates * pi3)
 
         lambda_bar = p.lambda_bar
         # P_block^arrival は定義式 1 - lambda_eff / lambda_bar ではなく,
@@ -118,13 +92,19 @@ class Metrics:
             block_arrival_mass / lambda_bar if lambda_bar > 0 else 0.0
         )
 
-        # P1 の診断指標. 位相 0 -> 1 の率は C0[0, 1] から取る.
+        # P1 の診断指標 (単位時間あたりの率). 位相 0 -> 1 の率は C0[0, 1] から取る.
+        #   p1_fire_rate          F: 0 -> 1 で事前セットアップが 1 台以上起動される回数
+        #                         sigma_01 sum_{i,s,j} pi(i,s,j,0) 1[Delta_eff(i,s) > 0]
+        #   p1_launch_rate        P1 で起動を始める台数  sigma_01 sum pi(i,s,j,0) Delta_eff(i,s)
+        #   setup_completion_rate セットアップ完了       sum pi(i,s,j,F) s alpha (= alpha E[S])
+        #   setup_cancel_rate     セットアップ取り消し   sum pi(i,s,j,F) B(i,j) mu 1[取り消しが起こる]
+        #   delayoff_rate         Delayoff               sum pi(i,s,j,F) I(i,j) beta_F 1[止められていない]
+        #                         (定常状態ではセットアップ完了率と等しい)
         sigma_01 = float(p.C0[0, 1]) if D_M >= 2 else 0.0
         self.p1_fire_rate = sigma_01 * fire_mass
         self.p1_launch_rate = sigma_01 * launch_mass
-        self.setup_completion_rate = p.alpha * E_S
+        self.setup_completion_rate = p.alpha * self.E_S
         self.setup_cancel_rate = p.mu * cancel_mass
-        self.delayoff_rate = delayoff_rate
         # バースト位相 (F=1) の負荷 lambda_1 / (c b mu).
         # build_mmpp で作った MMPP では rho * (1 + delta) に等しい.
         self.rho_B = (
@@ -185,38 +165,6 @@ class Metrics:
         """rho = E[B] / c."""
         return self.E_B / self.params.c
 
-    # ---------- 事前セットアップ (P1) の診断 ----------
-
-    def p1_fire_count_rate(self) -> float:
-        """P1 の発動率 sigma_01 * sum_{i,s,j} pi(i,s,j,0) 1[Delta_eff(i,s) > 0].
-
-        単位時間あたりに F: 0 -> 1 で事前セットアップが 1 台以上起動される回数.
-        """
-        return self.p1_fire_rate
-
-    def p1_launch_count_rate(self) -> float:
-        """P1 で起動を始める台数の率 sigma_01 * sum pi(i,s,j,0) Delta_eff(i,s)."""
-        return self.p1_launch_rate
-
-    def setup_completion_count_rate(self) -> float:
-        """セットアップ完了率 sum pi(i,s,j,F) s alpha (= alpha E[S])."""
-        return self.setup_completion_rate
-
-    def setup_cancel_count_rate(self) -> float:
-        """セットアップ取り消し率 sum pi(i,s,j,F) B(i,j) mu 1[取り消しが起こる]."""
-        return self.setup_cancel_rate
-
-    def delayoff_count_rate(self) -> float:
-        """Delayoff 率 sum pi(i,s,j,F) I(i,j) beta_F 1[Delayoff が止められていない].
-
-        定常状態ではセットアップ完了率 (i の増加率) と等しい.
-        """
-        return self.delayoff_rate
-
-    def burst_load(self) -> float:
-        """バースト位相の負荷 rho_B = lambda_1 / (c b mu) (D_M < 2 なら nan)."""
-        return self.rho_B
-
     # ---------- コスト ----------
 
     def energy_cost_paper(self) -> float:
@@ -245,10 +193,10 @@ class Metrics:
             "rho": self.utilization(),
             "cost_paper": self.energy_cost_paper(),
             "ERP_paper": self.erp_paper(),
-            "p1_fire_rate": self.p1_fire_count_rate(),
-            "p1_launch_rate": self.p1_launch_count_rate(),
-            "setup_completion_rate": self.setup_completion_count_rate(),
-            "setup_cancel_rate": self.setup_cancel_count_rate(),
-            "delayoff_rate": self.delayoff_count_rate(),
-            "rho_B": self.burst_load(),
+            "p1_fire_rate": self.p1_fire_rate,
+            "p1_launch_rate": self.p1_launch_rate,
+            "setup_completion_rate": self.setup_completion_rate,
+            "setup_cancel_rate": self.setup_cancel_rate,
+            "delayoff_rate": self.delayoff_rate,
+            "rho_B": self.rho_B,
         }

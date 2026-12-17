@@ -4,14 +4,14 @@
 フェーズの平均の長さとセットアップの平均時間の比 r1 = alpha / sigma で条件を決める.
 Delayoff 率は, 指定がなければ損益分岐の固定値 beta_BE = (C_i / C_s) alpha とする.
 """
-import csv
 import os
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 
 from mmpp import ModelParameters
 from mmpp_experiments.checks import point_checks
+from mmpp_experiments.csvio import write_csv
 from mmpp_experiments.evaluate import METRIC_FIELDS, base_metrics, solve_base
 from mmpp_experiments.params import SYSTEM, build_mmpp
 
@@ -80,10 +80,7 @@ def solve_row(condition: str, rho: float, delta: float, sigma: float, alpha: flo
 
 def write_rows(path: str, rows: Sequence[dict], fieldnames: Sequence[str] = ROW_FIELDS) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames)
-        w.writeheader()
-        w.writerows(rows)
+    write_csv(path, fieldnames, rows)
     print(f"CSV 保存: {path}")
 
 
@@ -94,7 +91,3 @@ def report_checks(rows: Sequence[dict]) -> int:
         print(f"  [検査違反] {r['condition']} rho={r['rho']} beta={r['beta']}: {r['check']}")
     print(f"検査違反の点数: {len(bad)} / {len(rows)}")
     return len(bad)
-
-
-def as_float(rows: Sequence[dict], key: str) -> List[float]:
-    return [float(r[key]) for r in rows]

@@ -154,7 +154,6 @@ class TestSignStructure:
     def test_off_diagonal_non_negative(self, small_params):
         Q = build_generator(small_params)
         Q_dense = Q.toarray()
-        N = Q.shape[0]
         np.fill_diagonal(Q_dense, 0)
         assert (Q_dense >= -1e-12).all()
 

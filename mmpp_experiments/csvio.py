@@ -4,9 +4,8 @@
 """
 import csv
 import os
-import time
 from datetime import datetime
-from typing import List, Sequence
+from typing import Iterable, List, Sequence
 
 
 def read_rows(path: str) -> List[dict]:
@@ -28,15 +27,18 @@ def append_row(path: str, fieldnames: Sequence[str], row: dict,
         w.writerow(row)
 
 
+def write_csv(path: str, fieldnames: Sequence[str], rows: Iterable[dict],
+              extrasaction: str = "raise") -> None:
+    """ヘッダと全行を書く (既存のファイルは置き換える). 行にない列は空欄にする."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction=extrasaction)
+        w.writeheader()
+        w.writerows(rows)
+
+
 def log_line(path: str, msg: str) -> None:
     """時刻を付けた 1 行をログファイルに追記し, 標準出力にも出す."""
     line = f"{datetime.now().isoformat(timespec='seconds')} {msg}"
     with open(path, "a", encoding="utf-8") as f:
         f.write(line + "\n")
     print(line, flush=True)
-
-
-def progress_message(done: int, total: int, t0: float, avg: float, last: str) -> str:
-    """進捗の 1 行 (完了数, 経過時間, 残り時間の見積もり, 最後に計算した点)."""
-    return (f"done={done}/{total} elapsed={time.time() - t0:.1f}s "
-            f"eta={max(total - done, 0) * avg:.1f}s last={last}")

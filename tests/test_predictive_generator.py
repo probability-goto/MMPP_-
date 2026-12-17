@@ -1,5 +1,4 @@
 """mmpp_predictive.generator のテスト."""
-import pytest
 import numpy as np
 
 from mmpp_predictive.model import PredictiveModelParameters
