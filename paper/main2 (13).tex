@@ -171,7 +171,7 @@ Shahradらも, 関数の呼び出し間隔の履歴から次の呼び出しを�
 そのために本研究では, バッチ処理・セットアップ・Delayoffを組み合わせた無限容量のM/M/c/SET-BATCH/Delayoffモデル\cite{LeAnh2025}を, 次の二点で拡張したものをベースモデルとする. 第一に, 到着過程を2相のマルコフ変調ポアソン過程(MMPP)とする. MMPPによって, 閑散期とバースト期を確率的に切り替え, それぞれの期間で異なる到着率を持つことで高負荷の期間が続くというバースト性を表現する. 第二に, バッファ容量を有限とし, ブロッキング確率を評価する. 定常分布の計算にはGTHアルゴリズム
 \cite{GrassmannTaksarHeyman1985, OCinneide1993}を用い, 微小な値も低い相対誤差で求める. 
 
-そして本研究ではそのベースモデルに加え, サーバーの起動の遅れにフェーズの情報で対処できるかを調べるため, MMPPのフェーズの切り替わりを負荷変動のシグナルとして用いる制御をベースモデルに加えたモデル(以下, 提案モデル)を提案する. このモデルは, 閑散期からバースト期へ切り替わった時点でセットアップを始め, バースト期から閑散期へ切り替わった後はIdle状態のサーバーの電源をより早く切る. 
+そして本研究ではそのベースモデルに加え, サーバーの起動の遅れにフェーズの情報で対処できるかを調べるため, MMPPのフェーズの切り替わりを負荷変動のシグナルとして用いる制御をベースモデルに加えたモデル(以下, 提案モデル)を提案する. このモデルは, 閑散期からバースト期へ切り替わった時点でセットアップを始め, バースト期の間は一定の台数までサーバーを切らず, バースト期から閑散期へ切り替わった後はIdle状態のサーバーの電源をより早く切る. 
 なお本研究では, フェーズの切り替わりを観測できるものと仮定し, 実システムにおけるフェーズの推定方法や観測の遅れの影響は扱わない.
 
 本研究では次の3点を調べる. 
@@ -315,10 +315,9 @@ $1/\beta$の指数分布に従う時間だけIdle状態を維持する. この�
         }: MMPPのフェーズ遷移をトラフィック
 の増減シグナルとして利用し, サーバー状態を能動的に遷移させる. 
 具体的には, 閑散期($F=0$)からバースト期($F=1$)へ
-遷移した瞬間に事前セットアップを開始する. 
+遷移した瞬間に事前セットアップを開始し, バースト期の間は一定の台数までサーバーの電源を切らない. 
 逆にバースト期から閑散期へ遷移した際は, DelayoffのIdle状態の
-待機レートを定数倍したものへと
-引き上げ, より早期にOffへ移行させる. 
+待機レートを定数倍に引き上げ, より早期にOffへ移行させる. 
 \end{enumerate}
 以下, 1をベースモデル, 2を提案モデルと呼ぶ. 
 
@@ -344,7 +343,7 @@ $1/\beta$の指数分布に従う時間だけIdle状態を維持する. この�
 
 \begin{table}[H]
 \centering
-\caption{システムパラメータおよび状態変数の定義}
+\caption{システムパラメータおよび状態変数の定義.}
 \label{tab:parameters}
 \begin{tabular}{cl}
 \hline
@@ -737,7 +736,7 @@ $s$そのものであり, Offの台数は$O(i, s) = c - i - s$である.
  
 \begin{table}[H]
 \centering
-\caption{提案モデルで追加される記号}
+\caption{提案モデルで追加される記号.}
 \label{tab:pred-parameters}
 \begin{tabular}{cl}
 \hline
@@ -787,7 +786,7 @@ Offのサーバーは存在する.
  
 \begin{table}[H]
 \centering
-\caption{提案モデルにおける$x = (i, s, j, F)$の遷移}
+\caption{提案モデルにおける$x = (i, s, j, F)$の遷移.}
 \label{tab:pred-transitions}
 \begin{tabular}{llll}
 \toprule
@@ -1208,7 +1207,7 @@ $C_b = C_s = 0.376$, $C_i = 0.226$である.
 セットアップ率は$\alpha = 0.005$とする (実験0, 2を除く). $1/\mu$を1秒とみなすと, $1/\alpha = 200$は
 第~\ref{sec:introduction}章で述べたセットアップ時間に当たる. 振幅は$\delta = 0.6$とする (実験3-Aを除く). 特に断らない限り, フェーズの長さは$r_1 \in \{0.1, 1, 17.8\}$から, 
 バースト期の負荷は$\rho_B \in \{0.8, 1.12\}$ ($\rho = 0.5, 0.7$) から選ぶ.
-なお$1/\mu$を1秒とみなすと, $r_1 = 17.8$のフェーズの平均の長さ$1/\sigma \approx 3560$は約1時間に当たる.
+このとき, $r_1 = 17.8$のフェーズの平均の長さ$1/\sigma \approx 3560$は約1時間に当たる.
 以下, $r_1 = 0.1$を短フェーズ, $r_1 = 17.8$を長フェーズと呼ぶ.
 
 \paragraph{Delayoff率}
@@ -1242,14 +1241,14 @@ $\mathit{Cost}$) について, 理論値 (実線) とシミュレーション値
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.9\textwidth]{experiment_0_validation_(3).pdf}
-    \caption{ベースモデルの理論値とシミュレーション値の比較}
+    \caption{ベースモデルの理論値とシミュレーション値の比較.}
     \label{fig:exp0}
 \end{figure}
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.9\textwidth]{experiment_0P_validation_protect_(2).pdf}
-    \caption{提案モデルの理論値とシミュレーション値の比較}
+    \caption{提案モデルの理論値とシミュレーション値の比較.}
     \label{fig:exp0P}
 \end{figure}
 
@@ -1267,7 +1266,7 @@ $\rho > 0.625$で$\rho_B > 1$となる. 図の点線は$\rho_B = 1$を表す.
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.9\textwidth]{experiment_1_traffic_(6).pdf}
-    \caption{$\rho$に対する4指標の結果.}
+    \caption{$\rho$に対する4指標の応答.}
     \label{fig:exp1-traffic}
 \end{figure}
 
@@ -1626,7 +1625,7 @@ $n_{\mathrm{target}}$以下の間は, セットアップの取り消しとDelayo
 もう一つはDelayoffの加速 (P2) であり, 閑散期に限ってDelayoff率を$\gamma$倍にする.
 
 条件は$\rho_B \in \{0.6, 0.8, 1.12\}$と$r_1$の組である. $r_1$は$[0.1, 100]$の9点とし, $\delta = 0.6$, $\alpha = 0.005$, $\rho = \rho_B / 1.6$, $\sigma = \alpha / r_1$とする.
-図の各マスの数値はベースモデルに対するERPの改善率, その下はベースモデルは$\beta$について, 提案モデルは$(\beta, n_{\mathrm{target}}, \gamma)$についてERPを最小にするパラメータの値を示す.
+図の各マスの数値はベースモデルに対するERPの改善率, 提案モデルは$(\beta, n_{\mathrm{target}}, \gamma)$についてERPを最小にするパラメータの値を示す.
 ERPは棄却されたジョブを含まないので, ベースモデルのERP最小点のブロッキング確率$P_{\mathrm{ref}}$を上限とし, 
 $P_{\mathrm{block}} \le P_{\mathrm{ref}}$を満たす提案モデルの点の中のERP最小値をベースモデルのERP最小値と比べる.
 このERP最小の点を提案モデルの最良点と呼ぶ.
@@ -1733,7 +1732,7 @@ $E[W]$とCostの変化の振れ幅も, 左図と同じく$r_1 = 5.62$から$10$�
 \begin{figure}[H]
     \centering
     \includegraphics[width=\textwidth]{compare_map_mechanism_rho08_112.pdf}
-    \caption{改善の仕組み.}
+    \caption{改善の仕組み. 左は実際の改善率と近似による改善率, 右は$E[W]$とCostの変化率.}
     \label{fig:exp5-mechanism}
 \end{figure}
 
